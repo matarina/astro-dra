@@ -4,6 +4,7 @@ No request contents or credentials are logged. Empty TCP probes do not open
 upstream connections; real transport failures retain direction and byte counts.
 """
 import argparse
+import ipaddress
 import json
 import select
 import socket
@@ -11,11 +12,14 @@ import socketserver
 
 
 class Relay(socketserver.BaseRequestHandler):
+    def initial_request(self):
+        return self.request.recv(65536)
+
     def handle(self):
         # Health probes connect and close without sending proxy protocol data.
         self.request.settimeout(10)
         try:
-            first = self.request.recv(65536)
+            first = self.initial_request()
         except (ConnectionResetError, BrokenPipeError, TimeoutError):
             return
         if not first:
@@ -84,17 +88,23 @@ class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
     request_queue_size = 64
+    allowed_subnet = None
+
+    def verify_request(self, request, client_address):
+        return self.allowed_subnet is None or ipaddress.ip_address(client_address[0]) in self.allowed_subnet
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--listen-host", default="host.docker.internal")
     parser.add_argument("--port", type=int, default=2088)
+    parser.add_argument("--allowed-subnet", type=ipaddress.ip_network)
     args = parser.parse_args()
     address = socket.gethostbyname(args.listen_host)
     if address in {"0.0.0.0", "127.0.0.1"}:
         parser.error("listen-host must resolve to the Docker gateway address")
     with Server((address, args.port), Relay) as server:
+        server.allowed_subnet = args.allowed_subnet
         server.upstream = ("127.0.0.1", args.port)
         print(f"Proxy relay listening on {address}:{args.port}", flush=True)
         server.serve_forever()

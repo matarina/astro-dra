@@ -1,0 +1,41 @@
+services:
+  local-deep-research:
+    environment:
+      DRA_ARTICLE_ACCESS_AT_REGISTRATION: "1"
+      DRA_PUBLIC_BROWSER_SOCKET: /run/dra-browser/browser.sock
+    volumes:
+      - dra_browser_socket:/run/dra-browser:ro
+    depends_on:
+      public-browser:
+        condition: service_healthy
+  public-browser:
+    image: ${DRA_PUBLIC_BROWSER_IMAGE:-${ASTRO_DRA_IMAGE:-astro-dra:local}}
+    entrypoint: ["/usr/local/bin/dra-start-public-browser"]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, CHOWN, FOWNER, SETUID, SETGID, SETPCAP]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    environment:
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+    tmpfs: [/data, /app/.config/local_deep_research]
+    networks: [browser_public]
+    volumes:
+      - dra_browser_socket:/run/dra-browser
+    healthcheck:
+      test: ["CMD", "setpriv", "--reuid=ldruser", "--regid=ldruser", "--init-groups", "/usr/bin/test", "-S", "/run/dra-browser/browser.sock"]
+      interval: 3s
+      timeout: 2s
+      retries: 8
+    restart: unless-stopped
+
+networks:
+  browser_public:
+    enable_ipv6: false
+
+volumes:
+  dra_browser_socket:

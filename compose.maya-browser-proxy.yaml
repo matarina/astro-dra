@@ -1,0 +1,36 @@
+services:
+  local-deep-research:
+    environment:
+      DRA_PROXY_BROWSER_SOCKET: /run/dra-proxy-browser/browser.sock
+    volumes:
+      - dra_proxy_browser_socket:/run/dra-proxy-browser:ro
+    depends_on:
+      public-browser-proxy:
+        condition: service_healthy
+  public-browser-proxy:
+    image: ${DRA_PUBLIC_BROWSER_IMAGE:-${ASTRO_DRA_IMAGE:-astro-dra:local}}
+    entrypoint: ["/usr/local/bin/dra-start-public-browser"]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, CHOWN, FOWNER, SETUID, SETGID, SETPCAP]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    environment:
+      DRA_PROXY_BROWSER_UPSTREAM: ${LDR_SEARCH_PROXY_URL:?Set the existing search proxy URL}
+      DRA_PROXY_BROWSER_TARGETS: ${DRA_PROXY_BROWSER_TARGETS:-journals.sagepub.com,challenges.cloudflare.com}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    tmpfs: [/data, /app/.config/local_deep_research]
+    networks: [default]
+    volumes:
+      - dra_proxy_browser_socket:/run/dra-browser
+    healthcheck:
+      test: ["CMD", "setpriv", "--reuid=ldruser", "--regid=ldruser", "--init-groups", "/usr/bin/test", "-S", "/run/dra-browser/browser.sock"]
+      interval: 3s
+      timeout: 2s
+      retries: 8
+    restart: unless-stopped
+
+volumes:
+  dra_proxy_browser_socket:

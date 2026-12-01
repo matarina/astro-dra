@@ -20,6 +20,7 @@ from typing import Annotated, Any, Dict, Literal, Optional
 from urllib.parse import urlparse
 
 from langchain_core.language_models import BaseChatModel
+from research_verify.task_plan import JournalImpactRequest
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langgraph.errors import GraphRecursionError
@@ -136,6 +137,9 @@ class SearchResultsCollector:
         self._sources: list[str] = []
         self._lock = threading.Lock()
         self._collection_generation = 0
+        from research_verify.retrieval import EmptySearches
+
+        self.empty_searches = EmptySearches()
         self._all_links = all_links if all_links is not None else []
         self._max_results = max(10, int(max_results))
         self._identity_map: dict[str, dict] = {}
@@ -330,6 +334,8 @@ class SearchResultsCollector:
             self._all_links.append(tracked)
             for key in self._identity_keys(tracked):
                 self._identity_map[key] = tracked
+            from research_verify.source_collection import finish_registration
+            finish_registration(self, [tracked])
             return index
 
     def find_by_url(self, url: str) -> int | None:
@@ -363,13 +369,34 @@ class SearchResultsCollector:
 
     def reset(self) -> None:
         """Clear per-call state.  ``_all_links`` is intentionally kept."""
+        from research_verify.retrieval import EmptySearches
+
         with self._lock:
             self._collection_generation += 1
+            self.empty_searches = EmptySearches()
             self._results.clear()
             self._sources.clear()
             self.task_plan = {}
             self.journal_checks = {}
             self.journal_selection = {}
+
+    def request_journal_metrics(self, request) -> None:
+        if not request.user_quote.strip() or request.user_quote not in self.task_question:
+            return
+        selection = {"year": request.year}
+        if request.minimum_if is not None:
+            selection.update(minimum=request.minimum_if, operator=request.operator)
+        with self._lock:
+            prior = self.task_plan.get("registration_jif")
+            if prior == selection or (prior and "minimum" in prior):
+                return
+            self.task_plan["registration_jif"] = selection
+            if "minimum" in selection:
+                self.journal_selection.update(selection)
+            # A parallel search may already have registered results.
+            from research_verify.jcr_adapter import attach_registration_metric
+            for source in self._all_links:
+                attach_registration_metric(self, source, selection)
 
     def record_task_requirements(self, requirements: dict) -> None:
         from research_verify.task_plan import validate_task_plan
@@ -382,6 +409,11 @@ class SearchResultsCollector:
                     for entry in value:
                         if entry not in entries:
                             entries.append(entry)
+                elif key in {"publication_years", "report_publication_years"}:
+                    prior = self.task_plan.setdefault(key, value)
+                    if (value.get("start_date") and not prior.get("start_date")
+                            and all(prior.get(k) == value.get(k) for k in ("start", "end", "user_quote"))):
+                        self.task_plan[key] = value
                 else:
                     self.task_plan.setdefault(key, value)
 
@@ -500,6 +532,28 @@ def _format_results(results: list[dict], start_idx: int) -> str:
         title = r.get("title", "No title")
         link = r.get("link", r.get("url", ""))
         snippet = r.get("snippet", r.get("body", ""))
+        if r.get("source") == "PubMed" and r.get("abstract"):
+            # PubMed's preview can contain two clipped copies of the abstract.
+            # Render the retained record on the first hit as well as on reuse.
+            from research_verify.retrieval import academic_snippet
+            record = {**r, "pmid": r.get("pmid") or r.get("_pmid") or r.get("id")}
+            structured = academic_snippet(record, r["abstract"])
+            # Preserve the engine's optional citation/author/availability line.
+            _, marker, extra = str(snippet).rpartition("\n\nMetadata: ")
+            snippet = ("Metadata: " + extra + "\n" if marker else "") + structured
+        receipt = r.get("_jcr_check")
+        metric_year = getattr(start_idx, "metric_comparison_year", None)
+        if receipt or metric_year:
+            from research_verify.jcr_adapter import lookup_source
+            receipt = receipt or lookup_source(r, year=metric_year)
+            metric_year = receipt.get("requested_metric_year", metric_year)
+            if receipt.get("status") == "found":
+                metric = (f"Journal Impact Factor ({receipt['metric_year']}): {receipt['impact_factor']}. "
+                          f"Source: {receipt['metric_source']} ({receipt['source_url']}).")
+            else:
+                metric = (f"Journal Impact Factor ({metric_year} requested): unavailable "
+                          f"({receipt.get('missing_reason') or receipt['status']}).")
+            snippet = metric + "\n" + snippet
         lines.append(f"[{idx}] {title} ({link})\n{snippet}")
     return "\n\n".join(lines) if lines else "No results."
 
@@ -521,18 +575,22 @@ def _make_web_search_tool(
 ):
     """Create a ``web_search`` tool that instantiates a fresh engine per call."""
 
-    @tool
+    @tool(response_format="content_and_artifact")
     def web_search(query: str = "", concepts: list[list[str]] | None = None,
-                   native_query: bool = False, task_requirements: TaskRequirements = None) -> str:
+                   native_query: bool = False, task_requirements: TaskRequirements = None,
+                   journal_impact: JournalImpactRequest | None = None) -> tuple:
         """Search the selected engine. For a literature database, pass concepts
         as groups of synonyms and use query for the topic. Set native_query only
         when query is explicitly written in the target database's syntax."""
+        from research_verify.search_execution import search_reply
         from research_verify.task_plan import compile_search, search_scope
         from local_deep_research.utilities.resource_utils import safe_close
         from ...config.thread_settings import get_setting_from_snapshot
         from local_deep_research.web_search_engines.search_engine_factory import (
             create_search_engine,
         )
+        if journal_impact is not None:
+            collector.request_journal_metrics(journal_impact)
         if task_requirements and isinstance(collector, SearchResultsCollector):
             collector.record_task_requirements(task_requirements)
 
@@ -558,29 +616,40 @@ def _make_web_search_tool(
             max_filtered_results=max_filtered_results,
         )
         if engine is None:
-            return f"Failed to create search engine '{search_engine_name}'."
+            return search_reply(f"Failed to create search engine '{search_engine_name}'.", "engine_unavailable")
         try:
             lookup = compile_search(search_engine_name, query, concepts,
                                     getattr(collector, "task_plan", {}), native_query)
-            with search_scope(collector):
+            from research_verify.retrieval import empty_search_message, observe_search_requests
+            from research_verify.subtask_research import subtask_search_deadline
+            zero_status = set()
+            with search_scope(collector), observe_search_requests(
+                getattr(collector, "empty_searches", None), zero_status, deadline=subtask_search_deadline(),
+            ) as failures:
                 results = engine.run(lookup)
+            feedback = getattr(engine, "pubmed_query_feedback", "")
             if not isinstance(results, list) or not results:
-                return f"No results found for '{query}'. Try rephrasing."
+                status = "search_incomplete" if failures else "zero_hits" if zero_status else "no_usable_records"
+                if feedback:
+                    return search_reply(f"No records returned to the agent. {feedback}", status, lookup)
+                return search_reply(empty_search_message(search_engine_name, query, failures, zero_status), status, lookup)
             for result in results:
                 if isinstance(result, dict):
                     result.setdefault("_search_query", query)
             start = collector.add_results(results, engine_name=search_engine_name)
-            return _format_results(results, start)
+            text = "\n".join(filter(None, (feedback, _format_results(results, start))))
+            return search_reply(text, "results_returned", lookup, start)
         except Exception as exc:
             logger.exception("web_search tool error")
             # Scrub credentials: a search-engine exception can embed the
             # request URL, which may carry an API key. Full detail is logged
             # server-side above.
-            return _scrub_tool_error(f"Search error: {exc}")
+            return search_reply(_scrub_tool_error(f"Search error: {exc}"), "tool_error")
         finally:
             safe_close(engine, "web search engine")
 
     web_search.description = description
+    web_search.metadata = {"search_engine": search_engine_name}
     return web_search
 
 
@@ -598,16 +667,20 @@ def _make_specialized_search_tool(
 ):
     """Create a ``search_{engine}`` tool for a specific search engine."""
 
-    @tool
+    @tool(response_format="content_and_artifact")
     def specialized_search(query: str = "", concepts: list[list[str]] | None = None,
-                           native_query: bool = False, task_requirements: TaskRequirements = None) -> str:
+                           native_query: bool = False, task_requirements: TaskRequirements = None,
+                           journal_impact: JournalImpactRequest | None = None) -> tuple:
         """Search a specialized engine."""  # overridden below
+        from research_verify.search_execution import search_reply
         from research_verify.task_plan import compile_search, search_scope
         from local_deep_research.utilities.resource_utils import safe_close
         from ...config.thread_settings import get_setting_from_snapshot
         from local_deep_research.web_search_engines.search_engine_factory import (
             create_search_engine,
         )
+        if journal_impact is not None:
+            collector.request_journal_metrics(journal_impact)
         if task_requirements and isinstance(collector, SearchResultsCollector):
             collector.record_task_requirements(task_requirements)
 
@@ -633,22 +706,32 @@ def _make_specialized_search_tool(
             max_filtered_results=max_filtered_results,
         )
         if engine is None:
-            return f"Failed to create {engine_name} engine."
+            return search_reply(f"Failed to create {engine_name} engine.", "engine_unavailable")
         try:
             lookup = compile_search(engine_name, query, concepts,
                                     getattr(collector, "task_plan", {}), native_query)
-            with search_scope(collector):
+            from research_verify.retrieval import empty_search_message, observe_search_requests
+            from research_verify.subtask_research import subtask_search_deadline
+            zero_status = set()
+            with search_scope(collector), observe_search_requests(
+                getattr(collector, "empty_searches", None), zero_status, deadline=subtask_search_deadline(),
+            ) as failures:
                 results = engine.run(lookup)
+            feedback = getattr(engine, "pubmed_query_feedback", "")
             if not isinstance(results, list) or not results:
-                return f"No results from {engine_name} for '{query}'. Try rephrasing."
+                status = "search_incomplete" if failures else "zero_hits" if zero_status else "no_usable_records"
+                if feedback:
+                    return search_reply(f"No records returned to the agent. {feedback}", status, lookup)
+                return search_reply(empty_search_message(engine_name, query, failures, zero_status), status, lookup)
             for result in results:
                 if isinstance(result, dict):
                     result.setdefault("_search_query", query)
             start = collector.add_results(results, engine_name=engine_name)
-            return _format_results(results, start)
+            text = "\n".join(filter(None, (feedback, _format_results(results, start))))
+            return search_reply(text, "results_returned", lookup, start)
         except Exception as exc:
             logger.exception(f"search_{engine_name} tool error")
-            return _scrub_tool_error(f"Search error ({engine_name}): {exc}")
+            return search_reply(_scrub_tool_error(f"Search error ({engine_name}): {exc}"), "tool_error")
         finally:
             safe_close(engine, f"{engine_name} search engine")
 
@@ -658,6 +741,7 @@ def _make_specialized_search_tool(
         description + " For literature databases pass concepts as groups of synonyms. "
         "Use native_query=true only for a query already in this engine's native syntax."
     )
+    specialized_search.metadata = {"search_engine": engine_name}
     return specialized_search
 
 
@@ -862,7 +946,7 @@ def _make_research_subtopic_tool(
     library / citation URLs fall through to the egress gate unchanged.
     """
 
-    from concurrent.futures import FIRST_COMPLETED, wait
+    from concurrent.futures import FIRST_COMPLETED, Future, wait
     from contextvars import copy_context
 
     pool_state = {}
@@ -882,8 +966,19 @@ def _make_research_subtopic_tool(
             if desired and not any(future.done() for future in pending):
                 wait(desired, timeout=max(0, min(handoff_wait_seconds, deadline - now)),
                      return_when=FIRST_COMPLETED)
+            from research_verify.subtask_research import expired_handoff
             parts = []
             for future, topic in list(pending.items()):
+                state = pool_state["started"][future]
+                acquired = state.result() if state.done() else None
+                if not future.done() and acquired is not None and acquired.expired:
+                    pending.pop(future)
+                    parts.append(f"## {topic}\n{expired_handoff(topic, acquired)}")
+                    if progress_callback:
+                        progress_callback(f"Subtopic verification incomplete: {topic}", None, {
+                            "phase": "subtopic_handoff", "subtopic": topic, "status": "incomplete",
+                        })
+                    continue
                 if future.done():
                     pending.pop(future)
                     delivered = False
@@ -913,7 +1008,9 @@ def _make_research_subtopic_tool(
                 pool_state.clear()
             if pool_state.get("overflow"):
                 parts.append(f"{pool_state['overflow']} additional subtopics were queued.")
-            return "\n\n---\n\n".join(parts)
+            context = ("The lead researcher proposed these search topics. Names and examples in a topic "
+                       "are leads until a retrieved source establishes them.\n\n")
+            return context + "\n\n---\n\n".join(parts)
 
     @tool(
         description=(
@@ -929,6 +1026,7 @@ def _make_research_subtopic_tool(
     def research_subtopic(subtopics: list[str] | None = None, wait_for: list[str] | None = None) -> str:
         """Delegate new questions or collect outstanding research."""
         from langchain.agents import create_agent
+        from research_verify.tool_history import SearchHistoryMiddleware
 
         if not subtopics or pool_state:
             return drain_subtopics(wait_for)
@@ -1084,15 +1182,44 @@ def _make_research_subtopic_tool(
                 f"matches the topic: {', '.join(specialized_names)}."
             )
 
-        def run_subagent(topic: str) -> str:
-            from research_verify.subtask_research import run_subtask, track_sources
+        from research_verify.task_plan import describe_plan
+
+        parent_context = ""
+        if isinstance(collector, SearchResultsCollector):
+            with collector._lock:
+                parent_question = collector.task_question
+                parent_plan = describe_plan(collector.task_plan)
+            if parent_question:
+                parent_context = f"Original user request:\n{parent_question}\n{parent_plan}\n"
+
+        def run_subagent(topic, deadline, started_state):
+            from research_verify.subtask_research import expired_handoff, run_subtask, track_sources
             from research_verify.synthesis_trace import start_trace
 
             trace = start_trace("subtask")
             trace.record("subtask_request", {"topic": topic, "max_rounds": max_sub_iterations})
-            agent = create_agent(model=model, tools=sub_tools, system_prompt=subagent_prompt)
-            with track_sources(trace) as acquired:
-                return run_subtask(agent, model, topic, max_sub_iterations, acquired, trace)
+            read_sources = None
+            if sub_fetch is not None and max_sub_iterations >= 3:
+                from functools import partial
+                from research_verify.task_evidence import read_subtask_evidence
+
+                read_sources = partial(
+                    read_subtask_evidence, model=model, collector=worker_collector,
+                    settings={**(settings_snapshot or {}), "_egress_context": egress_context},
+                )
+            search_rounds = max(0, int(max_sub_iterations) - 1 - int(read_sources is not None))
+            agent = create_agent(model=model, tools=sub_tools, system_prompt=subagent_prompt,
+                                 middleware=[SearchHistoryMiddleware(
+                                     research_decisions=search_rounds,
+                                     reading_tool=sub_fetch.name if sub_fetch is not None else None,
+                                 )])
+            with track_sources(trace, deadline) as acquired:
+                started_state.set_result(acquired)
+                content = run_subtask(agent, model, topic, max_sub_iterations, acquired, trace,
+                                   parent_context=parent_context, read_sources=read_sources)
+                if acquired.expired:
+                    return False, expired_handoff(topic, acquired)
+                return bool(acquired.delivered_source_ids), content
 
         # Capture the lead thread's search context (it carries the user's DB
         # password) so each pool worker can open the per-user ENCRYPTED database
@@ -1113,7 +1240,7 @@ def _make_research_subtopic_tool(
         )
         overall_deadline = min(time.monotonic() + overall_timeout_seconds,
                                getattr(collector, "run_deadline", float("inf")))
-        def run_scoped(topic):
+        def run_scoped(topic, started_state):
             started = time.monotonic()
             deadline = min(overall_deadline, started + SUBAGENT_TIMEOUT_SECONDS)
             with thread_cleanup(), subagent_source_scope(collector, collection_generation, deadline):
@@ -1122,19 +1249,20 @@ def _make_research_subtopic_tool(
                 with active_egress_context(egress_context):
                     if captured_search_context is not None:
                         with search_context(captured_search_context):
-                            content = run_subagent(topic)
+                            return run_subagent(topic, deadline, started_state)
                     else:
-                        content = run_subagent(topic)
-                    if time.monotonic() >= deadline:
-                        return False, "Verification incomplete at the subtopic deadline."
-                    return True, content
+                        return run_subagent(topic, deadline, started_state)
 
         with handoff_lock:
             if not pool_state:
                 executor = ThreadPoolExecutor(max_workers=effective_workers)
-                pending = {executor.submit(copy_context().run, run_scoped, topic): topic
-                           for topic in subtopics}
-                pool_state.update(executor=executor, pending=pending,
+                pending, started = {}, {}
+                for topic in subtopics:
+                    state = Future()
+                    future = executor.submit(copy_context().run, run_scoped, topic, state)
+                    pending[future] = topic
+                    started[future] = state
+                pool_state.update(executor=executor, pending=pending, started=started,
                                   deadline=overall_deadline, overflow=overflow_count)
                 collector.pending_subtopics = pending
                 collector.close_subtopic_pool = lambda: executor.shutdown(wait=False, cancel_futures=True)
@@ -1901,7 +2029,20 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
     # -- Main entry point ---------------------------------------------------
 
     def analyze_topic(self, query: str) -> Dict[str, Any]:
+        from research_verify.registration_access import RegistrationAccess, registration_only
+        if not registration_only():
+            return self._analyze_topic(query)
+        access = RegistrationAccess(self.collector, self.model, self.settings_snapshot, query)
+        self.collector.registration_access = access
+        try:
+            return self._analyze_topic(query)
+        finally:
+            access.finish()
+            self.collector.registration_access = None
+
+    def _analyze_topic(self, query: str) -> Dict[str, Any]:
         from langchain.agents import create_agent
+        from research_verify.tool_history import SearchHistoryMiddleware
 
         logger.info(f"LangGraph agent research: {query[:100]}")
 
@@ -1925,6 +2066,9 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         self.collector.close_subtopic_pool = None
         # Build tools (overall_query feeds summary-mode fetch tools)
         tools = self._build_tools(overall_query=query)
+        small_budget = getattr(self, "small_budget_test", False) is True
+        if small_budget:
+            tools = [t for t in tools if t.name in {"web_search", "search_pubmed", "search_europepmc"}]
         if not tools:
             return self._error_result("No tools available")
         # Stash tool names for the per-step heartbeat — gives the user
@@ -2023,12 +2167,10 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             "factor or publication status unless a source explicitly states it. "
             "If the sources do not establish a claim, say that it could not be "
             "verified and omit the claim rather than guessing.\n"
-            "When the original request needs journal impact factors, use search_journal "
-            "by source index. For an IF threshold or ranking, get receipts for relevant "
-            "candidates before deciding the list. For display only, select which "
-            "papers to include based on relevance and evidence before calling "
-            "search_journal. Call it only for those papers, for example one lookup "
-            "for a requested one-paper report. Set use to display for those calls. "
+            "When the user requests journal impact factors, pass journal_impact on the first search. "
+            "For a strict cutoff supply minimum_if and operator; for display omit both. "
+            "Registration attaches the lookup value, year and source to each paper. "
+            "When available, search_journal can also check a specific source by index. "
             "If the user asks for an IF cutoff, use filter and pass both minimum_if "
             "and operator, using > for strictly "
             "greater and >= for inclusive wording such as at least or 以上. "
@@ -2055,11 +2197,18 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         # transforms still escape the wrapper (with_config/bind/stream delegate
         # via __getattr__ unstripped; `|` raises TypeError, no __or__), but none
         # are on this create_agent path — see config/llm_config.py.
+        if small_budget:
+            system_prompt += (
+                f"\nYou may use up to {self.max_iterations} search rounds. Start with a focused search. "
+                "Use any remaining round to address gaps. Use the returned evidence "
+                "to draft a concise answer and give citation indices before the budget expires."
+            )
         try:
             agent = create_agent(
                 model=self.model,
                 tools=tools,
                 system_prompt=system_prompt,
+                middleware=[SearchHistoryMiddleware(max_search_rounds=self.max_iterations) if small_budget else SearchHistoryMiddleware()],
             )
         except Exception as exc:
             logger.exception("Failed to create LangGraph agent")
@@ -2076,11 +2225,15 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         config = {"recursion_limit": effective_max * 2 + 1}
         iteration = 0
         final_content = ""
+        from research_verify.search_execution import SearchExecution
+        search_execution = SearchExecution(tools)
         agent_messages: list = []
         no_progress_rounds = 0
         prior_progress = None
         seen_actions = set()
         actions = set()
+        pending_result_ids = set()
+        assessed_iteration = None
 
 
         try:
@@ -2109,29 +2262,23 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
 
                 if "agent" in chunk or "model" in chunk:
                     node_key = "agent" if "agent" in chunk else "model"
-                    iteration += 1
-                    progress = 10 + int((iteration / effective_max) * 75)
                     msgs = chunk[node_key].get("messages", [])
+                    # Some providers still return tool calls even with an empty tool
+                    # list. End the stream before advertising or dispatching them.
+                    if small_budget and iteration >= effective_max and any(
+                        getattr(message, "tool_calls", None) for message in msgs
+                    ):
+                        break
+                    iteration += 1
+                    progress = min(85, 10 + int((iteration / effective_max) * 75))
                     for msg in msgs:
                         if isinstance(msg, AIMessage):
                             agent_messages.append(msg)
                             content = msg.content or ""
                             tool_calls = getattr(msg, "tool_calls", [])
 
-                            # Surface the model's *thinking* output (the
-                            # <think>…</think> reasoning) when reasoning
-                            # mode is on. langchain-ollama puts the
-                            # discarded thinking content into
-                            # additional_kwargs["reasoning_content"]; we
-                            # emit it as agent_reasoning so the thinking
-                            # bubble shows the agent's actual rationale
-                            # ("I should search for X because…") right
-                            # before the next tool call fires. This is
-                            # per-step (one emit per LLM round) —
-                            # token-level streaming would require switching
-                            # langgraph to stream_mode=["updates",
-                            # "messages"] and capturing chunks inside agent
-                            # nodes, which is a larger change.
+                            # LangGraph delivers complete messages here. Emit reasoning
+                            # once per round before the next tool runs.
                             reasoning_text = ""
                             if getattr(msg, "additional_kwargs", None):
                                 reasoning_text = str(
@@ -2158,6 +2305,8 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
 
                             actions = {(call["name"], json.dumps(call.get("args", {}), sort_keys=True))
                                        for call in tool_calls}
+                            search_execution.requested(iteration, tool_calls)
+                            pending_result_ids = {call["id"] for call in tool_calls if call.get("id")}
                             if tool_calls:
                                 for tc in tool_calls:
                                     raw_name = tc.get("name", "")
@@ -2186,6 +2335,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                 elif "tools" in chunk:
                     msgs = chunk["tools"].get("messages", [])
                     for msg in msgs:
+                        search_execution.observed(msg)
                         obs_event = self._observation_event(msg)
                         # _observation_event returns None when the tool
                         # result is a denial/error string ("Cannot fetch …"
@@ -2204,6 +2354,13 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                             ),
                             obs_metadata,
                         )
+                    # Parallel tools can stream one update per result from a
+                    # single model decision. Assess the collected evidence only
+                    # after the last result, once per decision.
+                    pending_result_ids.difference_update(getattr(m, "tool_call_id", None) for m in msgs)
+                    if pending_result_ids or assessed_iteration == iteration:
+                        continue
+                    assessed_iteration = iteration
                     state = (
                         tuple((record.get("index"), len(record.get("fetched_content") or ""),
                                len(record.get("_evidence_passages") or []))
@@ -2259,7 +2416,8 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
 
         if not final_content and not self.collector.results:
             return self._error_result(NO_RESULTS_MESSAGE)
-        return self._finalize(query, final_content, iteration, nr_of_links, agent_messages)
+        return self._finalize(query, final_content, iteration, nr_of_links, agent_messages,
+                              list(search_execution.calls.values()))
 
     def _finalize(
         self,
@@ -2268,6 +2426,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         iteration: int,
         nr_of_links: int,
         agent_messages: list,
+        search_records=None,
     ) -> Dict[str, Any]:
         """Apply citation handling and build the return dict."""
         pending = [topic for future, topic in getattr(self.collector, "pending_subtopics", {}).items()
@@ -2278,6 +2437,8 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             close_pool()
             with self.collector._lock:
                 self.collector._collection_generation += 1
+        if access := getattr(self.collector, "registration_access", None):
+            access.finish()
         from research_verify.source_collection import sources_for_draft
         all_search_results, source_recovery = sources_for_draft(
             self.collector.results, self.all_links_of_system, final_answer
@@ -2320,8 +2481,12 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         self._attach_constraint_match(query, all_search_results)
         from research_verify.jcr_adapter import sources_with_journal_receipts
         journal_selection = getattr(self.collector, "journal_selection", {})
+        # Carry the evidence request forward even if no individual paper lookup
+        # finished. A retrieval hint supplies metrics without asserting eligibility.
+        comparison = getattr(self.collector, "task_plan", {}).get("journal_metric_comparison")
+        metric_context = journal_selection or ({"year": comparison["year"]} if comparison else {})
         all_search_results = list(sources_with_journal_receipts(
-            all_search_results, getattr(self.collector, "journal_checks", {}), journal_selection,
+            all_search_results, getattr(self.collector, "journal_checks", {}), metric_context,
         ))
 
         # Reuse only explicitly cited prior records. Missing/ambiguous labels
@@ -2380,6 +2545,8 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                 if pending:
                     writer_query += "\nDelegated evidence searches still incomplete: " + json.dumps(pending, ensure_ascii=False)
                 writer_handler = getattr(self.citation_handler, "_handler", self.citation_handler)
+                writer_handler.search_records = search_records or []
+                writer_handler.source_registrar = self.collector.find_or_add_result
                 writer_handler.task_question = query
                 writer_handler.task_plan = getattr(self.collector, "task_plan", {})
                 writer_handler.journal_selection = journal_selection
@@ -2411,7 +2578,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
         checked_content = synthesized_content
         if deadline is None or time.monotonic() < deadline:
             checked_content, _ = self._attach_citation_qc(synthesized_content, all_search_results)
-        all_search_results = getattr(self, "_citation_evidence_sources", all_search_results)
+            all_search_results = getattr(self, "_citation_evidence_sources", all_search_results)
         from research_verify.audit_io import publication_sources
         published_sources = publication_sources(all_search_results)
         if isinstance(getattr(self, "_citation_audit", None), dict):
@@ -2721,3 +2888,14 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
     def close(self):
         """No persistent resources to clean up."""
         pass
+
+
+# Source collection feedback and stable-identifier deduplication.
+from research_verify.source_collection import SourceCollectionMixin, format_collection_results
+
+class SearchResultsCollector(SourceCollectionMixin, SearchResultsCollector):
+    pass
+
+_original_collection_formatter = _format_results
+def _format_results(results, start_idx):
+    return format_collection_results(results, start_idx, _original_collection_formatter)

@@ -5,6 +5,7 @@ import os
 from research_verify.retrieval import (
     academic_snippet,
     html_text,
+    database_search,
     service_get,
 )
 from research_verify.source_relations import epmc_relations
@@ -37,15 +38,21 @@ class EuropePMCSearchEngine(BaseSearchEngine):
 
     def _get_previews(self, query: str) -> List[Dict[str, Any]]:
         from research_verify.record_identity import make_record_provenance
+        from research_verify.retrieval import epmc_contributors
         endpoint = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
         params = {"query": query, "format": "json", "resultType": "core",
                   "pageSize": max(1, min(1000, int(self.max_results)))}
-        response = service_get(endpoint, service="europepmc", interval=0.35,
-                               params=params, **_search_proxy_kwargs())
-        data = response.json()
-        records = data.get("resultList", {}).get("result")
-        if records is None and data.get("hitCount") == 0:
-            return []
+        with database_search("europepmc", endpoint, params) as (cached, confirm_zero):
+            if cached:
+                return []
+            response = service_get(endpoint, service="europepmc", interval=0.35,
+                                   params=params, **_search_proxy_kwargs())
+            data = response.json()
+            records = data.get("resultList", {}).get("result")
+            if (200 <= response.status_code < 300 and data.get("hitCount") == 0
+                    and records in (None, []) and not data.get("error")):
+                confirm_zero()
+                return []
         if not isinstance(records, list):
             raise ValueError("Europe PMC returned no valid result list")
         results = []
@@ -58,8 +65,7 @@ class EuropePMCSearchEngine(BaseSearchEngine):
             title = html_text(record.get("title"))
             item = {
                 "id": identifier, "title": title,
-                "authors": [a["fullName"] for a in (record.get("authorList") or {}).get("author", [])
-                            if a.get("fullName")] or ([record["authorString"]] if record.get("authorString") else []),
+                **epmc_contributors(record),
                 "link": f"https://europepmc.org/article/{source}/{identifier}",
                 "doi": record.get("doi") or "", "pmid": record.get("pmid") or (identifier if source == "MED" else ""),
                 "pmcid": record.get("pmcid") or (identifier if source == "PMC" else ""), "source": "Europe PMC",
@@ -73,6 +79,8 @@ class EuropePMCSearchEngine(BaseSearchEngine):
                 "related_articles": epmc_relations(record),
                 "record_provenance": make_record_provenance("europepmc", record),
             }
+            if source == "PPR":
+                item["preprint_server"] = (record.get("bookOrReportDetails") or {}).get("publisher", "")
             item["snippet"] = academic_snippet(item, abstract)
             if abstract:
                 item["full_content"] = abstract

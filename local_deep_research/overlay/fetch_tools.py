@@ -31,10 +31,13 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 from loguru import logger
-from research_verify.evidence_fetch import EvidenceFetcher
+from research_verify.pmc_identity import reference_navigation
+from research_verify.publisher_identity import publisher_url_pii
+from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
+from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
-from research_verify.semantic_evidence import semantic_passages
-from research_verify.source_identity import identity_fields
+from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
+from research_verify.source_identity import identity_fields, url_identifiers
 
 from local_deep_research.utilities.js_rendering import (
     read_js_rendering_setting as _read_js_rendering_setting,
@@ -85,6 +88,7 @@ def _register_in_collector(
     raw_content: str | None = None,
     evidence: list | None = None,
     status: str | None = None,
+    registered_link: str | None = None,
     **identity,
 ) -> int:
     """Register a fetched URL in the collector and return its 1-based citation index.
@@ -135,7 +139,7 @@ def _register_in_collector(
             f"Failed to register fetched URL in collector: {redact_url_for_log(url)}"
         )
 
-    record = {"title": title, "link": url, "snippet": snippet, **identity}
+    record = {"title": title, "link": registered_link or url, "snippet": snippet, **identity}
     if evidence:
         record["_evidence_passages"] = [dict(passage, url=url) for passage in evidence]
     if status:
@@ -310,6 +314,157 @@ def _try_resolve_url(
     return None
 
 
+def _bibliographic_context(source):
+    """Keep complete record rows within the fetch tool's context budget."""
+    import json
+
+    rows = []
+    for field, label in (("journal", "Journal"), ("pubdate", "Publication date")):
+        if source.get(field):
+            rows.append(f"{label}: {source[field]}")
+    authors = source.get("authors")
+    if authors:
+        if isinstance(authors, (list, tuple)) and all(isinstance(name, str) for name in authors):
+            authors = ", ".join(authors)
+        rows.append("Byline: " + (authors if isinstance(authors, str) else json.dumps(authors, ensure_ascii=False)))
+    for affiliation, names in (source.get("authors_by_affiliation") or {}).items():
+        rows.append(f"Explicit affiliation: {affiliation} — {', '.join(names)}")
+    byline = source.get("publisher_byline")
+    if isinstance(byline, dict) and isinstance(byline.get("url"), str) and isinstance(byline.get("fields"), list):
+        # One row keeps author/institution order intact, including ambiguity
+        # when a publisher lists names and institutions in separate groups.
+        rows.append("Publisher contributor fields in original order, " + byline["url"] +
+                    ": " + json.dumps(byline["fields"], ensure_ascii=False))
+    if not rows:
+        return ""
+    view = "Bibliographic metadata from this source record:"
+    omitted = 0
+    for row in rows:
+        if len(view) + len(row) + 1 <= 2500:
+            view += "\n" + row
+        else:
+            omitted += 1
+    if omitted:
+        view += f"\n{omitted} metadata row(s) omitted for length."
+    return view + "\n\n"
+
+
+def _fetch_paper(source, identity, collector, egress_context, settings):
+    link = source.get("link") or source.get("url")
+    status = source.get("_body_acquisition")
+    if (source.get("_fulltext_access") or {}).get("status") == "identity_conflict":
+        return None, link, "Publisher article identity conflicts with the cited identifiers."
+    from research_verify.registration_access import registration_only
+    if not registration_only() and not source.get("_article_route_complete") and (
+        not source.get("fetched_content")
+        or status in {None, "", "full_text_unavailable"}
+    ):
+        client = EvidenceFetcher(
+            {**(settings or {}), "_egress_context": egress_context},
+            seconds=40,
+            requests=13,
+        )
+        article = client.source_article(source)
+        if any(event.get("status") == "pii_identity_conflict" for event in client.events):
+            return None, link, "Publisher article identity conflicts with the cited identifiers."
+        metadata = from_epmc(client.resolved_record) if client.resolved_record else {}
+        updated = {
+            **{key: source.get(key) or metadata[key] for key in (
+                "authors", "authors_by_affiliation", "journal", "pubdate"
+            ) if source.get(key) or metadata.get(key)},
+            **identity_fields(metadata),
+            **identity,
+            "link": link,
+            "title": source.get("title") or (article or {}).get("title") or metadata.get("title", ""),
+            "abstract": source.get("abstract") or metadata.get("abstract", ""),
+            "_article_route_complete": True,
+            "_body_attempts": client.events,
+            "_body_acquisition": article["status"]
+            if article
+            else "full_text_unavailable",
+        }
+        if byline := getattr(client, "publisher_byline", None):
+            updated["publisher_byline"] = byline
+        archive_abstract = getattr(client, "archive_abstract", None)
+        if not updated["abstract"] and archive_abstract:
+            updated["abstract"] = archive_abstract["text"]
+            updated["_abstract_url"] = archive_abstract["url"]
+        if article:
+            updated.update(
+                fetched_content=article["body"],
+                _body_url=article["url"],
+                _body_sections=article.get("sections", []),
+                _archive_supplements=article.get("archive_supplements", {}),
+                _body_references=article.get("references", {}),
+                _body_version=article.get("version", "unknown"),
+            )
+        for event in client.events:
+            logger.info(
+                "Article retrieval source={} host={} status={}",
+                source.get("index"),
+                event.get("host")
+                or event.get("provider")
+                or redact_url_for_log(event.get("url", "")),
+                event.get("status")
+                or event.get("http_status")
+                or event.get("error_type"),
+            )
+        collector.find_or_add_result(updated, engine_name="fetch")
+        source = {**source, **updated}
+    status = source.get("_body_acquisition")
+    title = source.get("title") or ""
+    body = source.get("fetched_content")
+    if registration_only() and not body:
+        from research_verify.article_access import has_article_body
+        if has_article_body(source):
+            body = source.get("body") or source.get("full_content") or source.get("content")
+    if status != "full_text_unavailable" and body:
+        return (
+            {
+                "status": "success",
+                "content": body,
+                "title": title,
+                "bibliographic_context": _bibliographic_context(source),
+                "identity": identity_fields(source),
+                "body_status": status,
+                "body_version": source.get("_body_version"),
+                "sections": source.get("_body_sections") or [],
+                "study_abstract": source.get("abstract") or "",
+                "references": source.get("_body_references", {}),
+            },
+            source.get("_body_url") or link,
+            None,
+        )
+    alternatives = list(
+        dict.fromkeys(
+            event["url"]
+            for event in source.get("_body_attempts", [])
+            if event.get("status") == "alternate_version"
+        )
+    )
+    note = ("Full text was not requested at registration."
+            if source.get("_registration_access") == "not_requested"
+            else "Full text was not retrieved in this run.")
+    if alternatives:
+        note += " Separate version available for lookup: " + " ".join(alternatives)
+    if source.get("abstract"):
+        return (
+            {
+                "status": "success",
+                "content": source["abstract"],
+                "title": title,
+                "bibliographic_context": _bibliographic_context(source),
+                "identity": identity_fields(source),
+                "body_status": "full_text_unavailable",
+                "registered_link": link if publisher_url_pii(link) else None,
+                "retrieval_note": note,
+            },
+            source.get("_abstract_url") or link,
+            None,
+        )
+    return None, link, note
+
+
 def _fetch_raw_content(
     url: str,
     library_resolver: Any,
@@ -332,33 +487,50 @@ def _fetch_raw_content(
         index = collector.find_by_url(url)
         if index:
             source = collector.find_by_index(index)
-    if source and (identity := identity_fields(source)):
-        held = source.get("fetched_content")
-        acquisition = source.get("_body_acquisition", "")
-        if not held or acquisition in {"full_text_unavailable", ""}:
-            client = EvidenceFetcher({**(settings_snapshot or {}),
-                                      "_egress_context": egress_context}, seconds=24, requests=6)
-            article = client.source_article(source)
-            for attempt in client.events:
-                logger.info("Article retrieval source={} {}", source.get("index"), attempt)
-            updated = {"index": source.get("index"), **identity,
-                       "link": source.get("link") or source.get("url"),
-                       "title": source.get("title") or "",
-                       "_body_acquisition": article["status"] if article else "full_text_unavailable",
-                       "_body_attempts": client.events}
-            if article:
-                updated["fetched_content"] = article["body"]
-                updated["_body_url"] = article["url"]
-            collector.find_or_add_result(updated, engine_name="fetch")
-            held = article["body"] if article else None
-        if held:
-            return {"status": "success", "content": held, "title": source.get("title"),
-                    "identity": identity, "body_status": source.get("_body_acquisition")}, (
-                        source.get("_body_url") or source["link"]), None
-        if source.get("abstract"):
-            return {"status": "success", "content": source["abstract"], "title": source.get("title"),
-                    "identity": identity, "body_status": "full_text_unavailable"}, source["link"], None
-        return None, url, "Full text could not be verified for this source ID."
+    if source is None and hasattr(collector, "article_source_for_url"):
+        source = collector.article_source_for_url(url)
+    is_listing, listed_ids = pmc_search_url((source or {}).get("link") or url)
+    if is_listing and not listed_ids:
+        return (
+            None,
+            url,
+            "PMC search listing. Select an article using its PMID, PMCID or DOI.",
+        )
+    if is_listing or source is None:
+        ids = listed_ids or url_identifiers(url)
+        if (ids or publisher_url_pii(url)) and hasattr(collector, "find_or_add_result"):
+            link = url
+            if is_listing:
+                if "pmid" in ids:
+                    link = f"https://pubmed.ncbi.nlm.nih.gov/{ids['pmid']}/"
+                elif "pmcid" in ids:
+                    link = f"https://pmc.ncbi.nlm.nih.gov/articles/{ids['pmcid']}/"
+                else:
+                    link = f"https://doi.org/{ids['doi']}"
+            index = collector.find_or_add_result(
+                {**ids, "link": link}, engine_name="fetch"
+            )
+            source = collector.find_by_index(index)
+        elif is_listing:
+            return None, url, "PMC search listing. Fetch a registered article instead."
+    from research_verify.registration_access import registration_only
+    from research_verify.article_access import is_paper
+    managed = bool(registration_only() and source and is_paper(source))
+    if source and (managed or identity_fields(source) or publisher_url_pii(source.get("link") or source.get("url"))):
+        from contextlib import nullcontext
+
+        lock = (
+            collector.article_fetch_lock(source["index"])
+            if hasattr(collector, "article_fetch_lock")
+            else nullcontext()
+        )
+        if managed and (access := getattr(collector, "registration_access", None)):
+            access.wait_for(source["index"])
+        with lock:
+            current = collector.find_by_index(int(source["index"])) or source
+            return _fetch_paper(
+                current, identity_fields(current), collector, egress_context, settings_snapshot
+            )
 
     pre = _try_resolve_url(url, library_resolver, collector)
     result: dict | None = None
@@ -403,6 +575,11 @@ def _fetch_raw_content(
     return result, url, None
 
 
+def _source_marker(collector, number):
+    resolve = getattr(collector, "citation_for_numeric_reference", None)
+    return f"[{resolve(number) if resolve else number}]"
+
+
 def _make_full_fetch_tool(
     collector: Any,
     settings_snapshot: dict | None = None,
@@ -415,9 +592,9 @@ def _make_full_fetch_tool(
 
     @tool
     def fetch_content(url: str = "", source_id: int | None = None) -> str:
-        """Read collected paper by source_id, or acquire a new web page by URL."""
+        """Read a paper by citation index, registered PMID or DOI URL, or fetch a web page."""
         if source_id is not None:
-            url = f"[{source_id}]"
+            url = _source_marker(collector, source_id)
         if not url:
             return "Supply source_id or url."
         from local_deep_research.security.egress.policy import (
@@ -448,12 +625,16 @@ def _make_full_fetch_tool(
                 else:
                     view = page_excerpts(content, "")
                     scope = f"Body availability: {status}. Other acquired text is stored.\n\n"
+                if note := result.get("retrieval_note") or result.get("body_version"):
+                    scope += f"Retrieval detail: {note}.\n\n"
                 cite_idx = _register_in_collector(
                     collector, url, title, content,
                     raw_content=content if status != "full_text_unavailable" else None,
+                    registered_link=result.get("registered_link"),
                     evidence=evidence, status=status, **(result.get("identity") or {}),
                 )
-                return f"[{cite_idx}] Title: {title}\nURL: {url}\n\n{scope}{view}"
+                view += reference_navigation(view, result.get("references"))
+                return f"[{cite_idx}] Title: {title}\nURL: {url}\n\n{scope}{result.get('bibliographic_context', '')}{view}"
             # result['error'] comes from ContentFetcher, which returns a
             # raw str(exception) — scrub it (and the url) before this
             # reaches the agent/LLM and user-visible output (#4633).
@@ -511,12 +692,12 @@ def _make_summary_fetch_tool(
 
     @tool
     def fetch_content(url: str = "", focus: str = "", source_id: int | None = None) -> str:
-        """Read a known paper by source_id, or a new web page by URL.
+        """Read a paper by citation index, registered PMID or DOI URL, or fetch a web page.
         For papers pass the existing numeric ID. Pass the precise evidence gap
         as focus, such as the original experiment groups or a claim to check.
         """
         if source_id is not None:
-            url = f"[{source_id}]"
+            url = _source_marker(collector, source_id)
         if not url or not focus:
             return "Supply source_id or url and a specific focus."
         from local_deep_research.security.egress.policy import (
@@ -568,15 +749,23 @@ def _make_summary_fetch_tool(
                 )
                 return f"NOT RELEVANT (no extractable content at {url})"
 
+            bibliography = result.get("bibliographic_context", "")
             fmt_kwargs = {
                 "focus": focus,
                 "title": title,
                 "url": url,
-                "content": content,
+                "content": bibliography + content,
             }
             if use_query:
                 fmt_kwargs["overall_query"] = overall_query
             prompt = template.format(**fmt_kwargs)
+            if bibliography:
+                prompt += (
+                    "\nThe caller already returns the bibliographic fields verbatim. "
+                    "Use the extraction output for additional focus-relevant passages from the paper. "
+                    "When the fields already answer the entire question, return NOT RELEVANT "
+                    "if no additional original passage is needed."
+                )
 
             try:
                 summary_msg = model.invoke(prompt)
@@ -616,16 +805,30 @@ def _make_summary_fetch_tool(
             logger.info("\n".join(log_lines))
 
             body_status = result.get("body_status") or "acquired_text"
+            focused = located_focus_sentences(raw_content, summary, evidence_query, evidence)
+            original = original_block_for_fragments(raw_content, summary, evidence_query)
+            if original and not any(p["start"] <= original["start"] and p["end"] >= original["end"]
+                                    for p in evidence):
+                evidence.append(original)
             cite_idx = _register_in_collector(
                 collector, url, title, summary,
                 raw_content=raw_content if body_status != "full_text_unavailable" else None,
-                evidence=evidence, status=body_status, **(result.get("identity") or {}),
+                registered_link=result.get("registered_link"),
+                evidence=[*evidence, *focused], status=body_status, **(result.get("identity") or {}),
             )
             scope = f"Body availability: {body_status}. Passage selection: {selection}."
+            if note := result.get("retrieval_note") or result.get("body_version"):
+                scope += f" Retrieval detail: {note}."
             if not summary or summary.upper().startswith("NOT RELEVANT"):
-                return (f"[{cite_idx}] {scope} Focus evidence was not located in the supplied "
-                        "passages. Paper-wide absence and exclusion are unverified.")
-            return f"[{cite_idx}] Title: {title}\nURL: {url}\n{scope}\n\n{summary}"
+                identity_label = f"Title: {title}\nURL: {url}\n" if title else ""
+                return (f"[{cite_idx}] {identity_label}{scope} Focus evidence was not located in the supplied "
+                        f"passages. Paper-wide absence and exclusion are unverified.\n{bibliography}".rstrip())
+            summary = sectioned_reader_summary(summary, raw_content, result.get("sections"), result.get("study_abstract"))
+            if original:
+                summary += "\n\nOriginal source paragraph containing the extracted clauses:\n" + original["text"]
+            leads = "\n".join(p["text"] for p in [*focused, *([original] if original else []), *evidence])
+            summary += reference_navigation(leads, result.get("references"))
+            return f"[{cite_idx}] Title: {title}\nURL: {url}\n{scope}\n\n{bibliography}{summary}"
         except PolicyDeniedError as exc:
             # Recoverable per-URL denial — return a tool message so both the
             # lead agent and pooled subagents handle it identically and the

@@ -150,7 +150,6 @@ class PubMedDownloader(BaseDownloader):
 
                 if response.status_code == 200:
                     data = response.json()
-                    results = data.get("resultList", {}).get("result", [])
 
                     article = europepmc_record(data, pmid=pmid)
                     if article:
@@ -268,7 +267,6 @@ class PubMedDownloader(BaseDownloader):
 
             if response.status_code == 200:
                 data = response.json()
-                results = data.get("resultList", {}).get("result", [])
 
                 article = europepmc_record(data, pmid=pmid, pmcid=pmc_id)
                 if article and article.get("isOpenAccess") == "Y":
@@ -383,7 +381,6 @@ class PubMedDownloader(BaseDownloader):
 
             if response.status_code == 200:
                 data = response.json()
-                results = data.get("resultList", {}).get("result", [])
 
                 article = europepmc_record(data, pmid=pmid)
                 if article:

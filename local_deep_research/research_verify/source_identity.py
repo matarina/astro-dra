@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, urlencode, unquote, urlunsplit, urlsplit
 
+from .publisher_identity import publisher_url_pii
 from .textutil import extract_doi
 
 FIELDS = ("doi", "pmid", "pmcid")
@@ -68,6 +69,10 @@ def url_identifiers(url):
             return {"pmid": m[2]}
         if m and m[1].upper() == "PMC" and re.fullmatch(r"PMC\d+", m[2], re.I):
             return {"pmcid": m[2].upper()}
+    if host in {"cochranelibrary.com", "www.cochranelibrary.com"}:
+        match = re.fullmatch(r"/cdsr/doi/(10\.1002/[^/]+)/full/?", path)
+        if match and (doi := extract_doi(match[1])):
+            return {"doi": doi.casefold()}
     if host in {"nature.com", "www.nature.com"}:
         m = re.fullmatch(r"/articles/([^/]+)/?", path)
         if m:
@@ -75,11 +80,16 @@ def url_identifiers(url):
             if doi:
                 return {"doi": doi.casefold()}
     if host in {"link.springer.com", "link.springernature.com"} or host.endswith(".biomedcentral.com"):
-        m = re.fullmatch(r"/articles?/(10\.\d{4,9}/[^/]+)/?", path)
+        route = r"articles?|protocol|chapter" if host in {"link.springer.com", "link.springernature.com"} else r"articles?"
+        m = re.fullmatch(rf"/(?:{route})/(10\.\d{{4,9}}/[^/]+)/?", path)
         if m:
             doi = extract_doi(m[1])
             if doi:
                 return {"doi": doi.casefold()}
+    if host in {"journals.sagepub.com", "sage.cnpereading.com"}:
+        m = re.fullmatch(r"/doi/(?:(?:abs|full|pdf)/)?(10\.1177/[^/]+)/?", path)
+        if m and (doi := extract_doi(m[1])):
+            return {"doi": doi.casefold()}
     return {}
 
 
@@ -135,7 +145,6 @@ def source_kind(source: dict) -> str:
     if not isinstance(source, dict):
         return "unknown"
     content_type = str(source.get("content_type") or "").casefold().replace("-", "_")
-    title = str(source.get("title") or source.get("name") or "").casefold()
     url = source.get("link") or source.get("url") or ""
     host = _host(url)
     try:
@@ -149,6 +158,9 @@ def source_kind(source: dict) -> str:
         or source.get("publication_name") or source.get("container_title") or ""
     ).casefold()
     if content_type in {"search_results", "search_results_page", "search_page", "search"}:
+        return "search_result"
+    if (host == "pubmed.ncbi.nlm.nih.gov" and path in {"", "/"}
+            and any(key == "term" for key, _ in parse_qsl(urlsplit(url).query))):
         return "search_result"
     if path in {"/search", "/search/", "/query", "/query/"}:
         return "search_result"
@@ -173,7 +185,7 @@ def source_kind(source: dict) -> str:
         return "pmc_record"
     if host in {"doi.org", "dx.doi.org"} or "doi" in content_type:
         return "doi_record"
-    if source.get("publication_types") or source.get("journal") or source.get("pmid"):
+    if source.get("publication_types") or source.get("journal") or source.get("pmid") or publisher_url_pii(url):
         return "publisher_article"
     if engine in {"pubmed", "europepmc", "europe pmc"}:
         return "academic_record"
@@ -216,11 +228,13 @@ def document_type(source: dict) -> str:
         return "review"
     if types & _SUPPLEMENT_TYPES:
         return "correction_or_erratum"
+    if proof.get("record_state") == "preprint" or types & _PREPRINT_TYPES:
+        return "preprint"
     if types & {"research-article", "original article", "clinical trial"}:
         return "research_article"
     if types & {"journal article", "journal-article"}:
         return "journal_article"
-    if proof.get("record_state") == "preprint" or source_kind(source) == "preprint" or host in _PREPRINT_HOSTS:
+    if source_kind(source) == "preprint" or host in _PREPRINT_HOSTS:
         return "preprint"
     return "unknown"
 
@@ -251,7 +265,11 @@ def identity_provenance(source: dict) -> dict:
     if any(ids[key] != check_ids[key] for key in ids.keys() & check_ids.keys()):
         return {"status": "conflict", "reason": "check_identifier_binding_conflict",
                 "scope": "bibliographic_metadata_only"}
-    receipts = [source.get("record_provenance")]
+    receipt = source.get("record_provenance")
+    if receipt is None and isinstance(source.get("additional_source_metadata"), dict):
+        # Older acquired-source snapshots stored the same adapter receipt here.
+        receipt = source["additional_source_metadata"].get("record_provenance")
+    receipts = [receipt]
     if verify.get("verified") is True:
         receipts.append(verify.get("record_provenance"))
     checks = [bind_record_provenance(source, ids, receipt) for receipt in receipts if isinstance(receipt, dict)]
@@ -375,7 +393,7 @@ def with_identity(source):
     return classify_source(source)
 
 
-def reconcile_identities(sources):
+def reconcile_identities(sources, *, publisher_ids=None):
     """Backfill aliases without collapsing text records or conflicting IDs."""
     records = [with_identity(s) if isinstance(s, dict) else s for s in sources]
     parents = list(range(len(records)))
@@ -390,14 +408,24 @@ def reconcile_identities(sources):
         return i
 
     owners = {}
+    mismatched_locators = set()
     for i, ids in enumerate(identities):
+        if not isinstance(records[i], dict) or records[i]["identity_status"] == "conflict":
+            continue
+        if publisher_ids is not None:
+            piis = publisher_ids(records[i])
+            if len(piis) > 1:
+                mismatched_locators.add(i)
+                continue
+            if piis:
+                ids["serial_pii"] = next(iter(piis))
         for item in ids.items():
             owners.setdefault(item, []).append(i)
         if canonical_urls[i]:
             owners.setdefault(("url", canonical_urls[i]), []).append(i)
     # First reconcile records that expose the same stable identifier.
     for key, indices in owners.items():
-        if key[0] == "url":
+        if key[0] in {"url", "serial_pii"}:
             continue
         groups = list(dict.fromkeys(root(i) for i in indices))
         combined = {}
@@ -416,27 +444,36 @@ def reconcile_identities(sources):
     # collapse two records that carry different identifiers.  Records without
     # stable IDs can still be deduplicated by the canonical URL.
     for key, indices in owners.items():
-        if key[0] != "url":
+        if key[0] not in {"url", "serial_pii"}:
             continue
         groups = list(dict.fromkeys(root(i) for i in indices))
-        stable = {
-            tuple(sorted(identities[group].items()))
-            for group in groups
-            if identities[group]
-        }
-        if len(stable) > 1:
-            continue
-        if not groups:
-            continue
-        target = groups[0]
-        for group in groups[1:]:
-            parents[group] = target
-        if stable:
-            identities[target].update(dict(next(iter(stable))))
+        combined = {}
+        for group in groups:
+            if any(k in combined and combined[k] != v for k, v in identities[group].items()):
+                break
+            combined.update(identities[group])
+        else:
+            # A shared URL alone cannot bind disjoint bibliographic IDs.
+            stable = {tuple(sorted((k, v) for k, v in identities[group].items() if k in FIELDS))
+                      for group in groups}
+            if len(stable - {()}) > 1:
+                continue
+            for group in groups[1:]:
+                parents[group] = groups[0]
+            identities[groups[0]] = combined
     for i, source in enumerate(records):
         if isinstance(source, dict):
             for key, value in identities[root(i)].items():
-                if not source.get(key):
+                if key in FIELDS and not source.get(key):
                     source[key] = value
             source.update(classify_source(source))
+            if publisher_ids is not None:
+                source["_publication_identity_group"] = root(i)
+                if i in mismatched_locators:
+                    source["identity_status"] = "conflict"
+                    source["identity_provenance"] = {**source["identity_provenance"], "status": "conflict",
+                                                     "reason": "publisher_record_pii_mismatch"}
+                    source["publication_status"] = "conflict"
+                    source["publication_status_reason"] = "publisher_record_pii_mismatch"
+                    source["formal_citation_allowed"] = False
     return records

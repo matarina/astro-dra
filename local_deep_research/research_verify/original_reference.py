@@ -70,22 +70,8 @@ def extract_locator_document(raw, anchor, *, max_chars=200_000):
 
 def extract_locator_pdf(raw, anchor, *, max_pages=40, max_chars=200_000):
     """Extract candidate locator text without asserting paper identity/completeness."""
-    import io
-
-    if not raw.lstrip().startswith(b'%PDF'):
-        raise ValueError('Original locator response is not a PDF')
-    from pypdf import PdfReader
-    reader = PdfReader(io.BytesIO(raw))
-    if len(reader.pages) > max_pages:
-        raise ValueError('Original locator PDF exceeds page bound')
-    pages = []
-    for page in reader.pages:
-        text = page.extract_text() or ''
-        if sum(map(len, pages)) + 2 * len(pages) + len(text) > max_chars:
-            raise ValueError('Original locator PDF exceeds text bound')
-        pages.append(text)
-    text = '\n\n'.join(pages)
-    if not text.strip():
+    text = bounded_pdf_text(raw, max_pages=max_pages, max_chars=max_chars)
+    if not text:
         return None
     # This warning travels WITH the actual model text, not just a private receipt.
     warning = ('ORIGINAL REFERENCE LOCATOR DOCUMENT; paper identity, requested '
@@ -95,6 +81,27 @@ def extract_locator_pdf(raw, anchor, *, max_pages=40, max_chars=200_000):
                f"Retrieved PDF SHA-256: {hashlib.sha256(raw).hexdigest()}\n"
                'Do not infer identity, publication date or support from this locator.\n\n')
     return warning + text
+
+
+def bounded_pdf_text(raw, *, max_pages=40, max_chars=200_000):
+    import io
+
+    if not raw.lstrip().startswith(b'%PDF'):
+        raise ValueError('Response is not a PDF')
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(raw))
+    if len(reader.pages) > max_pages:
+        raise ValueError('PDF exceeds page bound')
+    pages = []
+    for page in reader.pages:
+        text = page.extract_text() or ''
+        if sum(map(len, pages)) + 2 * len(pages) + len(text) > max_chars:
+            raise ValueError('PDF exceeds text bound')
+        pages.append(text)
+    text = '\n\n'.join(pages)
+    if not text.strip():
+        return None
+    return text
 
 
 def original_reference_urls(source):

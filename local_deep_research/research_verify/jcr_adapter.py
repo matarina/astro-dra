@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from .jcr_mcp import JCRDatabase
@@ -32,6 +33,28 @@ def get_database() -> JCRDatabase:
 def _catalog_metrics(database: JCRDatabase, revision: tuple[int, int, int]) -> dict:
     """Share verified values for one catalog revision across research tasks."""
     return {}
+
+
+@lru_cache(maxsize=1)
+def _publisher_metrics(path, revision):
+    """Read publisher evidence once per immutable catalog revision."""
+    with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publisher_jif'").fetchone():
+            return {}
+        rows = conn.execute("SELECT year, journal_key, value, source_url FROM publisher_jif ORDER BY source_url")
+        result = {}
+        for year, journal, value, url in rows:
+            result.setdefault((year, journal), []).append((value, url))
+    return result
+
+
+@lru_cache(maxsize=1)
+def _catalog_sources(path, revision):
+    with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='jif_source_rows' AND type='table'").fetchone():
+            return {}
+        return {(year, journal, ids, value): (url, digest) for year, journal, ids, value, url, digest in
+                conn.execute("SELECT year, journal, identifiers, value, url, sha256 FROM jif_source_rows ORDER BY url")}
 
 
 def _norm(value: Any) -> str:
@@ -187,6 +210,24 @@ def lookup_source(
         "metric_source": "jcr_mcp ShowJCR JCR table",
         "source_url": "https://github.com/hitfyd/ShowJCR",
     }
+    path = getattr(database, "db_path", None)
+    if path and Path(path).is_file():
+        stat = os.stat(path)
+        revision = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        catalog_source = _catalog_sources(path, revision).get((metric_year, row.journal_name, ",".join(sorted(set(row.issns))), value))
+        if catalog_source:
+            result.update(source_url=catalog_source[0], catalog_source_sha256=catalog_source[1])
+        receipts = _publisher_metrics(path, revision).get(
+            (metric_year, " ".join(row.journal_name.split()).casefold()), [])
+        if receipts:
+            values = {_float_metric(item[0]) for item in receipts}
+            if len(values) != 1 or None in values:
+                return {**result, "status": "ambiguous", "missing_reason": "conflicting_publisher_metrics",
+                        "impact_factor": None, "passes_threshold": None, "publisher_receipts": receipts}
+            value = values.pop()
+            result.update(impact_factor=value, metric_source="Publisher Journal Impact Factor table",
+                          source_url=receipts[0][1], catalog_impact_factor=result["impact_factor"],
+                          catalog_source_url=result["source_url"])
     if value is not None:
         cache[key] = result
         if match_method == "journal_title":
@@ -217,8 +258,22 @@ def _set_source_metric(source, result):
                                            "status", "missing_reason", "threshold_operator")},
         "requested_minimum_if": result.get("minimum_if"),
     }
-    if result["status"] == "found":
-        source.update({key: result[key] for key in ("impact_factor", "metric_year", "passes_threshold")})
+    for key in ("impact_factor", "metric_year", "passes_threshold"):
+        if result["status"] == "found":
+            source[key] = result[key]
+        else:
+            source.pop(key, None)
+
+
+def attach_registration_metric(collector, source, request):
+    year = request["year"]
+    index = int(source["index"])
+    checks = collector.journal_checks.setdefault(index, {})
+    receipt = lookup_source(source, year=year, minimum=request.get("minimum"),
+                            operator=request.get("operator", ">="))
+    checks[year] = receipt
+    _set_source_metric(source, receipt)
+    return receipt
 
 
 def sources_with_journal_receipts(sources, checks, selection):
@@ -227,6 +282,13 @@ def sources_with_journal_receipts(sources, checks, selection):
     requested_year = selection.get("year")
     for source in sources:
         receipts = checks.get(int(source["index"]), {})
+        # A ranking or threshold applies to the candidate pool, including papers
+        # collected after the agent's first lookup. Resolve the missing year
+        # before passing the pool to the writer. Display-only requests retain
+        # the agent's explicit subset.
+        if requested_year and requested_year not in receipts:
+            result = lookup_source(source, year=requested_year)
+            receipts = {**receipts, requested_year: result}
         if not receipts and not any(key in source for key in receipt_fields):
             yield source
             continue

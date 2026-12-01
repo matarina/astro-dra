@@ -11,7 +11,9 @@ import json
 import re
 
 from .citation_display import cited_indices
+from .pmc_identity import reference_locators
 from .passages import retrieve_passages
+from .source_identity import identity_provenance
 
 
 SUBTASK_HANDOFF_INSTRUCTIONS = """Return your final deliverable as JSON with two parts:
@@ -29,6 +31,9 @@ are absent. Do not fill a gap slot with a generic negative claim, a claim about
 all/most studies, or a claim that a field lacks evidence. Revisit the actual
 experiments before proposing a question: different mechanisms may already be
 connected in one source. Later sources may answer a current follow-up question.
+When recommending a source, preserve the publication version and distinguish a
+lead from a paper that satisfies the requested conditions. In multi-method
+studies, attribute each finding to a method only when the source does so.
 Do not retell detailed mechanisms or numerical findings in it. Keep those facts
 in the original source material. Do not invent a direction, finding or gap just
 to fill a field; empty lists are valid. Use the original [N] references.
@@ -135,16 +140,17 @@ def _summary_text(summary):
 
 def _materials(source):
     """Use actual collector fields; an LLM fetch summary is not page text."""
-    kind = str(source.get("content_type") or "").lower()
+    kind = str(source.get("content_type") or "").casefold().replace("-", "_")
+    full_text = kind in {"full_text", "fulltext", "body"}
     fields = [("abstract", "abstract (not the full paper)")]
-    if kind in {"full_text", "fulltext"}:
-        fields += [("full_content", "retrieved full text"), ("content", "retrieved full text")]
+    if full_text:
+        fields.extend((field, "retrieved full text") for field in ("full_content", "content", "body"))
     elif kind == "abstract":
         fields += [("content", "abstract with metadata (not the full paper)"),
                    ("full_content", "abstract with metadata (not the full paper)")]
     # fetched_content is registered from raw acquired text by fetch_tools.
     fields += [("fetched_content", "retrieved page excerpt (completeness unconfirmed)")]
-    if kind != "abstract" and kind not in {"full_text", "fulltext"}:
+    if kind != "abstract" and not full_text:
         fields += [("content", "retrieved text (scope unconfirmed)"),
                    ("full_content", "retrieved text (scope unconfirmed)"),
                    ("body", "retrieved text (scope unconfirmed)")]
@@ -306,7 +312,14 @@ def build_handoff(content, lookup, *, material_budget=MATERIAL_BUDGET):
             card["status"] = "source_unavailable"
         else:
             card.update({key: source[key] for key in
-                         ("title", "doi", "pmid", "pmcid", "journal", "pubdate") if source.get(key)})
+                         ("title", "doi", "pmid", "pmcid", "journal", "pubdate", "language", "publication_types") if source.get(key)})
+            if source.get("_body_acquisition") == "retrieved_publisher_preview":
+                card["body_scope"] = "publisher_preview"
+            if source.get("relevance_filter_status") == "screening_incomplete":
+                card["relevance_filter_status"] = "screening_incomplete"
+            binding = identity_provenance(source)
+            if binding.get("status") == "confirmed":
+                card["record_provider"] = binding["provider"]
             card["url"] = source.get("link") or source.get("url") or ""
             card.update(_locate(source, quote))
         key = (index, card.get("field"), card.get("start"), card.get("end"))
@@ -319,6 +332,8 @@ def build_handoff(content, lookup, *, material_budget=MATERIAL_BUDGET):
             card["status"] = "omitted_material_budget"
         else:
             used += len(text)
+            if card.get("field") == "fetched_content" and source.get("_body_references"):
+                card["reference_locators"] = reference_locators(text, source["_body_references"])
         cards.append(card)
     return {"schema_version": 1, "status": status, "summary": summary,
             "materials": cards, "material_chars": used,
@@ -345,6 +360,20 @@ def render_handoff(handoff):
         for key in ("title", "url", "doi", "pmid", "pmcid", "journal", "pubdate"):
             if card.get(key):
                 lines.append(f"{key}: {' '.join(str(card[key]).splitlines())}")
+        if card.get("body_scope") == "publisher_preview":
+            lines.append("Article access: publisher preview. Attribute details only to its visible passages.")
+        if card.get("relevance_filter_status") == "screening_incomplete":
+            lines.append("Relevance screening incomplete. Assess this candidate against the original request.")
+        if card.get("record_provider"):
+            lines.append("Bibliographic identity confirmed by matching API record: " + card["record_provider"])
+        language = card.get("language")
+        if language:
+            label = ", ".join(map(str, language)) if isinstance(language, (list, tuple)) else str(language)
+            lines.append("Publication language (source metadata): " + " ".join(label.splitlines()))
+        types = card.get("publication_types")
+        if types:
+            label = ", ".join(map(str, types)) if isinstance(types, (list, tuple)) else str(types)
+            lines.append("Publication types (source metadata): " + " ".join(label.splitlines()))
         if card.get("focus"):
             lines.append("Suggested use (generated): " + " ".join(card["focus"].splitlines()))
         if card.get("text"):
@@ -357,6 +386,15 @@ def render_handoff(handoff):
             lines.append(f"Excerpt unavailable: {card['status']}. Consult the collected source or fetch more context.")
         if card.get("quote_status") in {"not_located", "ambiguous"}:
             lines.append("The requested quotation was not uniquely located; only the available original fallback is shown.")
+    references = {}
+    for card in handoff["materials"]:
+        if card.get("text") and card.get("reference_locators"):
+            references.setdefault(card["source_id"], {}).update(dict.fromkeys(card["reference_locators"]))
+    if references:
+        lines.append("Bibliographic lookup leads in the supplied excerpts. These refer to other papers; "
+                     "read the referenced records separately for provenance and methods.")
+        for index, locators in references.items():
+            lines.append(f"Source [{index}] own references: " + "; ".join(list(locators)[:6]))
     if not handoff["materials"]:
         lines.append("No original source selections available; the map is not a substitute for source evidence.")
     return "\n\n".join(lines)

@@ -17,7 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .claims import Claim, extract_report_claims
-from .source_identity import canonical_url, classify_source, identity_fields, identity_provenance
+from .source_identity import canonical_url, classify_source, identity_fields
 
 
 VERDICTS = Literal[

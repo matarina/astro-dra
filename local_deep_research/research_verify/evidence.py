@@ -8,6 +8,7 @@ import hashlib
 import re
 
 from .models import EvidenceSpan
+from .publisher_identity import publisher_url_pii
 from .source_identity import canonical_url, identity_fields
 
 
@@ -169,6 +170,9 @@ def paper_identity(source: dict) -> str | None:
         return "pmid:" + str(ids["pmid"])
     if ids.get("pmcid"):
         return "pmcid:" + str(ids["pmcid"]).upper()
+    pii = publisher_url_pii(source.get("link") or source.get("url"))
+    if pii:
+        return "pii:" + pii
     value = canonical_url(source.get("link") or source.get("url"))
     return "url:" + value if value else None
 

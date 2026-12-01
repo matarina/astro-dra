@@ -1,6 +1,8 @@
 """Shared retrieval transport and the explicitly selected biomedical sources."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import email.utils
 import fcntl
 import os
@@ -10,7 +12,6 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import copy
-import re
 
 
 def html_text(value):
@@ -126,13 +127,45 @@ def xml_text(element):
     return html_text(ET.tostring(node, encoding="unicode"))
 
 
+def epmc_contributors(record):
+    """Keep byline order and only the affiliation links supplied for each author."""
+    names = []
+    affiliations = {}
+    for author in (record.get("authorList") or {}).get("author", []):
+        name = author.get("fullName") or author.get("collectiveName")
+        if not name:
+            continue
+        names.append(name)
+        for item in (author.get("authorAffiliationDetailsList") or {}).get("authorAffiliation", []):
+            if affiliation := item.get("affiliation"):
+                group = affiliations.setdefault(affiliation, [])
+                if name not in group:
+                    group.append(name)
+    if not names and record.get("authorString"):
+        names.append(record["authorString"])
+    return {"authors": names, "authors_by_affiliation": affiliations}
+
+
+def publication_descriptors(record):
+    """Format indexed fields without inferring them from the title or abstract."""
+    lines = []
+    for field, label in (("language", "Publication language"), ("publication_types", "Publication types")):
+        values = record.get(field)
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, (list, tuple)):
+            text = ", ".join(v.strip() for v in values if isinstance(v, str) and v.strip())
+            if text:
+                lines.append(f"{label}: {text}")
+    return lines
+
+
 def academic_snippet(record, abstract):
     """Expose identity and available abstract to the existing Agent formatter."""
-    types = record.get("publication_types") or []
     lines = [f"Title: {record.get('title', '')}",
              f"Journal: {record.get('journal', '')}", f"Date: {record.get('pubdate', '')}",
              f"DOI: {record.get('doi', '')}", f"PMID: {record.get('pmid', '')}",
-             f"Publication types: {', '.join(types)}",
+             *publication_descriptors(record),
              "Evidence level: abstract" if abstract else "Evidence level: metadata only"]
     if abstract:
         lines.append("Abstract: " + abstract[:8000])
@@ -214,25 +247,120 @@ def _retry_delay(response, attempt, maximum=15.0):
     return max(0.0, delay) if maximum is None else min(maximum, max(0.0, delay))
 
 
+class EmptySearches:
+    """Remember confirmed database zeroes for the current research run."""
+
+    def __init__(self):
+        self.zeroes = set()
+        self.locks = {}
+        self.lock = threading.Lock()
+
+
+_search_failures = ContextVar("search_failures", default=None)
+_empty_searches = ContextVar("empty_searches", default=None)
+_search_zero = ContextVar("search_zero", default=None)
+_search_deadline = ContextVar("search_deadline", default=float("inf"))
+
+
+def _search_time_left():
+    remaining = _search_deadline.get() - time.monotonic()
+    if remaining <= 0:
+        _record_failure("search", "subtask deadline")
+        raise TimeoutError("Subtask search time window has ended")
+    return remaining
+
+
+@contextmanager
+def database_search(engine, endpoint, params):
+    cache = _empty_searches.get()
+    if cache is None:
+        yield False, lambda: None
+        return
+    key = (engine, endpoint, tuple(sorted(
+        (name, str(value)) for name, value in params.items() if name != "api_key"
+    )))
+    with cache.lock:
+        lock = cache.locks.setdefault(key, threading.Lock())
+
+    def confirm_zero():
+        cache.zeroes.add(key)
+        if (status := _search_zero.get()) is not None:
+            status.add("zero")
+
+    if not lock.acquire(timeout=min(threading.TIMEOUT_MAX, _search_time_left())):
+        _search_time_left()
+        raise TimeoutError("Timed out waiting for an identical database request")
+    try:
+        _search_time_left()
+        cached = key in cache.zeroes
+        if cached and (status := _search_zero.get()) is not None:
+            status.add("cached")
+        yield cached, confirm_zero
+    finally:
+        lock.release()
+
+
+@contextmanager
+def observe_search_requests(empty_searches=None, zero_status=None, *, deadline=float("inf")):
+    """Keep terminal service errors in the current tool invocation."""
+    failures = set()
+    token = _search_failures.set(failures)
+    cache_token = _empty_searches.set(empty_searches)
+    zero_token = _search_zero.set(zero_status)
+    deadline_token = _search_deadline.set(deadline)
+    try:
+        yield failures
+    finally:
+        _search_deadline.reset(deadline_token)
+        _search_zero.reset(zero_token)
+        _empty_searches.reset(cache_token)
+        _search_failures.reset(token)
+
+
+def _record_failure(service, reason):
+    failures = _search_failures.get()
+    if failures is not None:
+        failures.add(f"{service} ({reason})")
+
+
+def empty_search_message(engine, query, failures, zero_status=()):
+    if failures:
+        return (f"Search incomplete for '{query}'. Failed requests: "
+                + ", ".join(sorted(failures))
+                + ". No usable records were delivered. Try another available source.")
+    if zero_status:
+        repeat = " This exact database request already returned zero hits." if "cached" in zero_status else ""
+        return (f"{engine} returned zero hits for '{query}'.{repeat} "
+                "Change the query or use another source before trying again.")
+    return (f"{engine} delivered no usable records for '{query}'. "
+            "Search coverage is unknown. Try a different query or source.")
+
+
 def service_get(url, *, service, interval, get=None, sleep=time.sleep, **kwargs):
     """Use LDR's protected client with shared pacing and bounded retries."""
     if get is None:
         from local_deep_research.security.safe_requests import safe_get
         get = safe_get
-    kwargs.setdefault("timeout", 30)
+    timeout = kwargs.pop("timeout", 30)
     for attempt in range(3):
+        _search_time_left()
         pace(service, interval)
+        remaining = _search_time_left()
+        request_timeout = min(timeout, remaining) if remaining != float("inf") else timeout
         try:
-            response = get(url, **kwargs)
-        except OSError:
+            response = get(url, timeout=request_timeout, **kwargs)
+        except OSError as exc:
             if attempt == 2:
+                _record_failure(service, type(exc).__name__)
                 raise
-            sleep(2 ** attempt)
+            sleep(min(2 ** attempt, _search_time_left()))
             continue
         if response.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
+            if response.status_code >= 400:
+                _record_failure(service, f"HTTP {response.status_code}")
             response.raise_for_status()
             return response
         delay = _retry_delay(response, attempt)
         response.close()
-        sleep(delay)
+        sleep(min(delay, _search_time_left()))
     raise AssertionError("unreachable")

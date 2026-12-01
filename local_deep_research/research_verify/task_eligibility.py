@@ -6,7 +6,7 @@ import json
 
 from .jcr_adapter import passes_threshold
 from .structured_output import object_reply
-from .textutil import first_year
+from .textutil import first_year, publication_date_bounds
 
 
 def has_eligibility_constraints(plan):
@@ -32,7 +32,14 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
         metric = (receipt.get("impact_factor") if receipt.get("status") == "found"
                   and receipt.get("requested_metric_year") == selection["year"] else None)
         year = first_year(source)
-        if years and year is not None and not years["start"] <= year <= years["end"]:
+        if years and years.get("start_date"):
+            bounds = publication_date_bounds(source)
+            if bounds and (bounds[1] < years["start_date"] or bounds[0] > years["end_date"]):
+                reasons.append("outside_requested_publication_dates")
+                status = "excluded"
+            elif not bounds or bounds[0] < years["start_date"] or bounds[1] > years["end_date"]:
+                reasons.append("publication_date_unverified")
+        elif years and year is not None and not years["start"] <= year <= years["end"]:
             reasons.append("outside_requested_publication_years")
             status = "excluded"
         if passes_threshold(metric, selection.get("minimum"), selection.get("operator", ">=")) is False:
@@ -40,7 +47,7 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
             status = "excluded"
         if years and year is None:
             reasons.append("publication_year_unverified")
-        if selection and metric is None:
+        if selection.get("minimum") is not None and metric is None:
             reasons.append("impact_factor_unverified")
         ledger[index] = {"status": status, "reasons": reasons, "criteria": {},
                          "publication_year": year, "impact_factor": metric}
@@ -54,7 +61,8 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
         trace.record("task_eligibility", {"sources": ledger})
         return ledger
     batches, batch, chars = [], {}, 0
-    for index, block in _source_blocks(documents, ""):
+    criterion_query = "\n".join(criteria.values())
+    for index, block in _source_blocks(documents, criterion_query):
         if index not in reviewable:
             continue
         if batch and chars + len(block) > 45_000:
@@ -86,12 +94,12 @@ Sources:
             response = object_reply(handler._invoke_text(prompt, trace=trace, stage="task_eligibility"))
         except Exception as exc:
             trace.record("task_eligibility_unavailable", {"sources": list(batch), "error_type": type(exc).__name__})
-            return {}
+            return None
         checked = {}
         checks = response.get("checks")
         if not isinstance(checks, list):
             trace.record("task_eligibility_unavailable", {"sources": list(batch), "error_type": "checks_not_list"})
-            return {}
+            return None
         for item in checks:
             if not isinstance(item, dict):
                 continue
@@ -119,8 +127,13 @@ Sources:
     if batches:
         with ThreadPoolExecutor(max_workers=min(3, len(batches))) as pool:
             futures = [pool.submit(copy_context().run, check, batch) for batch in batches]
-            for future in futures:
-                for index, checks in future.result().items():
+            for batch, future in zip(batches, futures):
+                checked = future.result()
+                if checked is None:
+                    for index in batch:
+                        ledger[index]["reasons"].append("criterion_check_unavailable")
+                    continue
+                for index, checks in checked.items():
                     item = ledger[index]
                     item["criteria"] = checks
                     if any(c["status"] == "contradicted" for c in checks.values()):
@@ -146,7 +159,13 @@ def eligibility_lists(ledger, sources, *, metric_order=None):
             pending.append(index)
     if metric_order:
         direction = 1 if metric_order == "ascending" else -1
-        confirmed.sort(key=lambda index: direction * ledger[index]["impact_factor"])
+        # Ranking alone leaves papers with missing metrics eligible. Keep
+        # them after the ranked records, in their original relative order.
+        def sort_key(index):
+            metric = ledger[index]["impact_factor"]
+            return (metric is None, direction * metric if metric is not None else 0)
+
+        confirmed.sort(key=sort_key)
     return confirmed, pending
 
 

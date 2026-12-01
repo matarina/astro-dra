@@ -326,6 +326,33 @@ def _trusted_final_report(final_report, content):
     return audit
 
 
+def _prepare_quick_publication(results, content, accumulated_sources, model):
+    """Keep the synthesis sources paired with the answer, independently of optional QC."""
+    final = results.get("final_report")
+    audit = _trusted_final_report(final, content)
+    if audit is not None:
+        return content, audit, final["sources_for_publication"]
+
+    if (isinstance(final, dict) and final.get("content") == content
+            and isinstance(final.get("sources_for_publication"), list)
+            and final.get("content_sha256") == hashlib.sha256(content.encode()).hexdigest()):
+        # The strategy also returns the underlying records, including full evidence
+        # for an optional fresh audit and metadata used by the sources view.
+        records = results.get("search_results")
+        sources = list(records if isinstance(records, list) else final["sources_for_publication"])
+    else:
+        sources = list(accumulated_sources)
+        if not sources:
+            for finding in results.get("findings", []):
+                if records := finding.get("search_results"):
+                    try:
+                        sources.extend(extract_links_from_search_results(records))
+                    except Exception:
+                        logger.exception("Error processing search results/links")
+    content, audit = _ground_report_content(content, sources, model)
+    return content, audit, sources
+
+
 def get_citation_formatter():
     """Get citation formatter with settings from thread context."""
     # Import here to avoid circular imports
@@ -1037,6 +1064,30 @@ def _record_user_question(username, research_id, query):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def _save_report_and_sources(research_id, username, report_content, report_metadata, all_links):
+    # Save the body first so concurrent reads can see it if sources are delayed.
+    from ...storage import get_report_storage
+
+    with get_user_db_session(username) as db_session:
+        storage = get_report_storage(session=db_session)
+        if not storage.save_report(
+            research_id=research_id, content=report_content,
+            metadata=report_metadata, username=username,
+        ):
+            raise RuntimeError("Failed to save research report")
+
+    if all_links:
+        try:
+            from .research_sources_service import ResearchSourcesService
+
+            saved = ResearchSourcesService().save_research_sources(
+                research_id=research_id, sources=all_links, username=username,
+            )
+            logger.info("Saved {} sources for research {}", saved, research_id)
+        except Exception:
+            logger.exception("Failed to save sources for research {}", research_id)
+
+
 @log_for_research
 @thread_cleanup
 def run_research_process(research_id, query, mode, **kwargs):
@@ -1055,6 +1106,11 @@ def run_research_process(research_id, query, mode, **kwargs):
         is_termination_requested,
         update_progress_and_check_active,
     )
+
+    quick_rounds = {"quick_test": 1, "quick_test_2": 2}.get(mode, 0)
+    small_budget = bool(quick_rounds)
+    if small_budget:
+        mode = "quick"
 
     # Extract username - required for database access
     username = kwargs.get("username")
@@ -1158,6 +1214,10 @@ def run_research_process(research_id, query, mode, **kwargs):
         if time_period is not None:
             settings_snapshot["search.time_period"] = time_period
 
+        if small_budget:
+            settings_snapshot["search.max_results"] = 4
+            settings_snapshot["search.questions_per_iteration"] = 1
+
         # Create a settings context that uses snapshot - no database access in threads
         settings_context = SnapshotSettingsContext(
             settings_snapshot, username=username
@@ -1186,6 +1246,11 @@ def run_research_process(research_id, query, mode, **kwargs):
             strategy = settings_context.get_setting(
                 "search.search_strategy", "source-based"
             )
+
+        if small_budget:
+            strategy = "langgraph-agent"
+            iterations = quick_rounds
+            questions_per_iteration = 1
 
         # Only log settings if explicitly enabled via LDR_LOG_SETTINGS env var
         from ...settings.logger import log_settings
@@ -1688,6 +1753,13 @@ def run_research_process(research_id, query, mode, **kwargs):
             research_id=research_id,
             research_context=shared_research_context,
         )
+        if small_budget:
+            # This mode uses the standard writer, fact checker and publication path.
+            system.strategy._allow_short_runs = True
+            system.strategy.max_iterations = quick_rounds
+            system.strategy.include_sub_research = False
+            system.strategy.collector._max_results = 4 * quick_rounds
+            system.strategy.small_budget_test = True
         system.set_progress_callback(progress_callback)
 
         # Chat mode: set up LLM streaming callback for real-time response chunks
@@ -1885,36 +1957,14 @@ def run_research_process(research_id, query, mode, **kwargs):
                 if not clean_markdown:
                     raise RuntimeError("No research findings were generated. Please try again.")
 
-            # Wrapped strategies accumulate links on the search system.
-            # Some legacy findings also carry their own sources.
-            all_links = list(system.all_links_of_system)
-            if not all_links:
-                for finding in results.get("findings", []):
-                    search_results = finding.get("search_results", [])
-                    if search_results:
-                        try:
-                            links = extract_links_from_search_results(
-                                search_results
-                            )
-                            all_links.extend(links)
-                        except Exception:
-                            logger.exception(
-                                "Error processing search results/links"
-                            )
+            clean_markdown, final_qc, all_links = _prepare_quick_publication(
+                results, clean_markdown, system.all_links_of_system, getattr(system, "model", None)
+            )
 
             logger.info(
                 "Successfully converted to clean markdown of length: {}",
                 len(clean_markdown),
             )
-
-            final_object = results.get("final_report")
-            final_qc = _trusted_final_report(final_object, clean_markdown)
-            if final_qc is None:
-                clean_markdown, final_qc = _ground_report_content(
-                    clean_markdown, all_links, getattr(system, "model", None)
-                )
-            else:
-                all_links = final_object["sources_for_publication"]
 
             # First send a progress update for generating the summary
             progress_callback(
@@ -1993,8 +2043,6 @@ def run_research_process(research_id, query, mode, **kwargs):
                 answer_body, all_links, getattr(report_generator, "model", None)
             )
 
-        # Persist the body before its sources so a concurrent read always sees
-        # the report, even if source storage is delayed or fails.
         report_content, all_links = _format_checked_answer(clean_markdown, all_links, formatter)
         if mode != "quick" and report_content != final_report["content"]:
             # The web view stores the body and sources separately. The export
@@ -2018,26 +2066,9 @@ def run_research_process(research_id, query, mode, **kwargs):
                 synthesis_error=report_error, has_enhanced_report=True, error=report_error
             )
 
-        from ...storage import get_report_storage
-
-        with get_user_db_session(username) as db_session:
-            storage = get_report_storage(session=db_session)
-            if not storage.save_report(
-                research_id=research_id, content=report_content,
-                metadata=report_metadata, username=username,
-            ):
-                raise RuntimeError("Failed to save research report")
-
-        if all_links:
-            try:
-                from .research_sources_service import ResearchSourcesService
-
-                saved = ResearchSourcesService().save_research_sources(
-                    research_id=research_id, sources=all_links, username=username,
-                )
-                logger.info("Saved {} sources for research {}", saved, research_id)
-            except Exception:
-                logger.exception("Failed to save sources for research {}", research_id)
+        _save_report_and_sources(
+            research_id, username, report_content, report_metadata, all_links,
+        )
 
         completed_at = datetime.now(UTC).isoformat()
         status = ResearchStatus.FAILED if report_error else ResearchStatus.COMPLETED

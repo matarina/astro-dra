@@ -2,25 +2,62 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import date
 import json
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class JournalImpactRequest(BaseModel):
+    """Look up journal impact factors for this search when the user asks for them."""
+
+    user_quote: str = Field(description="Exact words requesting JIF from the original user question.")
+    year: str = Field(default="latest", pattern=r"^(latest|[0-9]{4})$")
+    minimum_if: float | None = Field(default=None, ge=0, allow_inf_nan=False,
+        description="Only set for a required numerical cutoff. Omit for display or ranking.")
+    operator: Literal[">", ">=", "="] | None = Field(default=None,
+        description="Exact cutoff comparison, if requested. Strictly greater is >.")
+
+
+    @model_validator(mode="after")
+    def check_cutoff(self):
+        if (self.minimum_if is None) != (self.operator is None):
+            raise ValueError("Supply both minimum_if and operator for a JIF cutoff")
+        return self
+
 
 ACTIVE_PLAN = ContextVar("dra_task_plan", default=None)
 
 
 TASK_REQUIREMENTS_GUIDANCE = """Include task_requirements in the first search call
 when the user specifies inclusion criteria, deliverable instructions, or extraction
-questions. Omit it for an open question. Preserve independent requirements even when they
+questions. Omit it for an open question. Put exploratory leads in the search
+query or delegated subtopic. A search you proposed can stay unresolved. When
+prior searches return near matches, pursue a lead further if new evidence or
+the original user request warrants it. Use recovered records for titles,
+authors and publication status. Before recording a task question, check that the
+quoted words actually request that detail. Preserve independent requirements even when they
 share the same user quote. Later calls can add grounded requirements omitted
 from the first call. Use only keys applicable to this request.
 Copy each user_quote as one contiguous excerpt from the user message.
 - eligibility: [{criterion, user_quote}] for verifiable inclusion criteria,
-  such as study design. Keep dates in their dedicated fields; handle journal
-  impact factors with the search_journal tool when requested.
+  including the stated subject of a requested paper collection. Record what the
+  papers must actually study separately from language, design or publication
+  metadata. Keep dates in their dedicated fields; handle journal
+  impact factors with the first search tool's journal_impact argument when requested.
+- journal_metric_comparison: {user_quote, year} when the user asks to rank or
+  filter papers by journal impact factor. Record this retrieval need even
+  before the first candidate paper is found. Supply the requested JIF year
+  or "latest". A paper publication year is separate from its JIF year.
+  For display alone, omit the cutoff in journal_impact.
 - questions: [{question, user_quote}] for facts or fields to extract.
 - requirements: [{requirement, user_quote, status}] for deliverable instructions
   such as the number of papers, representative examples, or report format.
   Use status explicit or ambiguous.
-- publication_years: {start, end, user_quote} for the search range.
+- publication_years: {start, end, user_quote} for whole calendar years. For
+  rolling windows or exact dates, also supply inclusive ISO start_date and
+  end_date (YYYY-MM-DD) using today's date for relative periods.
 - report_publication_years: same fields if report dates differ from search dates.
 Use the search tool's own concepts argument for synonyms. Keep report fields
 out of the database query unless useful search terms."""
@@ -41,7 +78,19 @@ def validate_task_plan(query, value):
         if years := _grounded(value.get(key), query):
             start, end = years.get("start"), years.get("end")
             if type(start) is int and type(end) is int and 1000 <= start <= end <= 9999:
-                result[key] = years
+                result[key] = {"start": start, "end": end, "user_quote": years["user_quote"]}
+                try:
+                    lower = date.fromisoformat(years.get("start_date", ""))
+                    upper = date.fromisoformat(years.get("end_date", ""))
+                except (TypeError, ValueError):
+                    continue
+                if lower <= upper and (lower.year, upper.year) == (start, end):
+                    result[key].update(start_date=lower.isoformat(), end_date=upper.isoformat())
+    comparison = _grounded(value.get("journal_metric_comparison"), query)
+    if comparison:
+        year = str(comparison.get("year", "latest"))
+        if year == "latest" or (year.isascii() and year.isdecimal() and len(year) == 4):
+            result["journal_metric_comparison"] = {"user_quote": comparison["user_quote"], "year": year}
     native = value.get("native_search")
     if isinstance(native, dict) and native.get("engine") in {"pubmed", "europepmc"}:
         if isinstance(native.get("query"), str) and native["query"].strip() and native["query"] in query:
@@ -77,8 +126,16 @@ def clean_concepts(groups):
              and 0 < len(term.strip()) <= 160] for group in groups[:8] if isinstance(group, list)]
 
 
-def describe_plan(plan):
-    return "User-grounded task requirements:\n" + json.dumps(plan, ensure_ascii=False) if plan else ""
+def describe_plan(plan, *, include_questions=True):
+    constraints = {key: value for key, value in plan.items() if key != "questions"}
+    parts = []
+    if constraints:
+        parts.append("Research plan interpreted from the user request:\n" +
+                     json.dumps(constraints, ensure_ascii=False))
+    if include_questions and plan.get("questions"):
+        parts.append("Questions proposed during research. Check their scope against the original request:\n" +
+                     json.dumps(plan["questions"], ensure_ascii=False))
+    return "\n".join(parts)
 
 
 class DatabaseSearch(str):
@@ -96,14 +153,26 @@ def compile_search(engine, query, concepts, plan, native_query=False):
     native = (plan or {}).get("native_search")
     if native and native["engine"] == engine and (not query or query == native["query"]):
         return DatabaseSearch(native["query"], engine)
+    years = (plan or {}).get("publication_years")
+    date_clause = ""
+    if years:
+        start, end = years["start"], years["end"]
+        lower = years.get("start_date", f"{start}-01-01")
+        upper = years.get("end_date", f"{end}-12-31")
+        if engine == "europepmc":
+            date_clause = f"FIRST_PDATE:[{lower} TO {upper}]"
+        elif years.get("start_date"):
+            date_clause = f'{lower.replace("-", "/")}[dp]:{upper.replace("-", "/")}[dp]'
+        else:
+            date_clause = f"{start}[dp]:{end}[dp]"
     if native_query:
-        return DatabaseSearch(query, engine)
+        # Keep the model's Boolean expression intact while applying the
+        # independent, user-grounded search window to the whole expression.
+        return DatabaseSearch(f"({query}) AND {date_clause}" if date_clause and query else query, engine)
     groups = clean_concepts(concepts) or (list((plan or {}).get("concepts", [])) if not query else [])
     if not any(groups):
-        years = (plan or {}).get("publication_years")
-        if engine == "europepmc" and years and query:
-            start, end = years["start"], years["end"]
-            return DatabaseSearch(f"({query}) AND FIRST_PDATE:[{start}-01-01 TO {end}-12-31]", engine)
+        if query and date_clause and (engine == "europepmc" or years.get("start_date")):
+            return DatabaseSearch(f"({query}) AND {date_clause}", engine)
         return query
     tag = "[Title/Abstract]" if engine == "pubmed" else ""
     clauses = []
@@ -112,11 +181,8 @@ def compile_search(engine, query, concepts, plan, native_query=False):
                  for term in group if term.replace('"', " ").strip()]
         if terms:
             clauses.append("(" + " OR ".join(terms) + ")")
-    years = (plan or {}).get("publication_years")
-    if years:
-        start, end = years["start"], years["end"]
-        clauses.append(f"{start}[dp]:{end}[dp]" if engine == "pubmed"
-                       else f"FIRST_PDATE:[{start}-01-01 TO {end}-12-31]")
+    if date_clause:
+        clauses.append(date_clause)
     return DatabaseSearch(" AND ".join(clauses), engine) if clauses else query
 
 

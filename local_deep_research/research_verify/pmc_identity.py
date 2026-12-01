@@ -59,21 +59,22 @@ def _doi(value):
     return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", str(value or "").strip(), flags=re.I).casefold()
 
 
-def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_refs=False):
-    """Read own-article text; full-text callers must require an actual body.
-
-    A PMC identifier can resolve to embargoed front matter and abstracts only.
-    Identity agreement does not establish that the article body was supplied.
-    """
-    if include_graphic_refs and require_body:
-        # An emitted bookkeeping marker cannot manufacture a textual body.
-        if article_text(xml, record, pmid, require_body=True) is None:
-            return None
+def _article_root(xml):
     root = ET.fromstring(xml)
+    if root.tag.rsplit("}", 1)[-1] == "pmc-articleset":
+        articles = [child for child in root if child.tag.rsplit("}", 1)[-1] == "article"]
+        return articles[0] if len(articles) == 1 else None
+    return root
+
+
+def _matched_article(xml, record, pmid):
+    root = _article_root(xml)
+    if root is None:
+        return None, None
     local = lambda element: element.tag.rsplit("}", 1)[-1]
-    meta = next((e for e in root.iter() if local(e) == "article-meta"), None)
+    meta = root.find("{*}front/{*}article-meta") if local(root) == "article" else None
     if meta is None:
-        return None
+        return None, None
     ids = {e.get("pub-id-type"): "".join(e.itertext()).strip()
            for e in meta if local(e) == "article-id"}
     expected = {"pmid": str(pmid or ""), "pmc": str(record.get("pmcid") or ""),
@@ -86,7 +87,59 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         if value and found[name]:
             matches.append(normalize(name, value) == normalize(name, found[name]))
     if not matches or not all(matches):
+        return None, None
+    return root, meta
+
+
+def article_abstract(xml, record, pmid=None, *, metadata=None):
+    """Read original-language JATS abstracts from the matched article only."""
+    root, meta = _matched_article(xml, record, pmid)
+    if meta is None:
         return None
+    if metadata is not None:
+        metadata["article_type"] = root.get("article-type")
+    texts = [xml_text(node).strip() for node in meta if node.tag.rsplit("}", 1)[-1] == "abstract"]
+    return "\n\n".join(filter(None, texts)) or None
+
+
+def _archive_supplements(root, meta, pmcid):
+    pmcid = str(pmcid or "").upper()
+    version = next((node.text or "" for node in meta.findall("{*}article-id")
+                    if node.get("pub-id-type") == "pmcid-ver"), "")
+    if not re.fullmatch(r"PMC[0-9]+", pmcid) or not re.fullmatch(re.escape(pmcid) + r"\.[0-9]+", version):
+        return None
+
+    def filenames(node):
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag in {"sub-article", "response", "ref-list"}:
+            return
+        if tag == "supplementary-material":
+            for media in node.findall(".//{*}media"):
+                name = media.get("{http://www.w3.org/1999/xlink}href", "")
+                if re.fullmatch(r"[\w.-]+", name):
+                    yield name
+        else:
+            for child in node:
+                yield from filenames(child)
+
+    names = list(dict.fromkeys(filenames(root)))
+    return {"version": version, "files": names} if names else None
+
+
+def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_refs=False, section_spans=None, reference_lookup=None, metadata=None):
+    """Read own-article text; full-text callers must require an actual body.
+
+    A PMC identifier can resolve to embargoed front matter and abstracts only.
+    Identity agreement does not establish that the article body was supplied.
+    """
+    if include_graphic_refs and require_body:
+        # An emitted bookkeeping marker cannot manufacture a textual body.
+        if article_text(xml, record, pmid, require_body=True) is None:
+            return None
+    root, meta = _matched_article(xml, record, pmid)
+    if root is None:
+        return None
+    local = lambda element: element.tag.rsplit("}", 1)[-1]
     # Exclude affiliations, funding and the reference list before any excerpt
     # budget is applied. Preserve paragraph and section boundaries for retrieval.
     def paragraphs(node):
@@ -115,21 +168,149 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         return [text for child in node for text in paragraphs(child)]
 
     title = next((e for e in meta.iter() if local(e) == "article-title"), None)
+    if metadata is not None:
+        own_title = meta.find("{*}title-group/{*}article-title")
+        if own_title is not None and (value := xml_text(own_title).strip()):
+            metadata["title"] = value
+        if attachments := _archive_supplements(root, meta, record.get("pmcid")):
+            metadata["archive_supplements"] = attachments
     abstracts = [e for e in meta if local(e) == "abstract"]
     body = next((e for e in root if local(e) == "body"), None)
-    body_parts = paragraphs(body) if body is not None else []
-    if require_body and not any(text.strip() for text in body_parts):
-        return None
     parts = paragraphs(title) if title is not None else []
     for abstract in abstracts:
         parts.extend(["Abstract", *paragraphs(abstract)])
-    parts.extend(body_parts)
+    prefix_count = len(parts)
+    cursor = sum(len(part) + 2 for part in parts)
+    spans = []
+
+    def append_body(node, path):
+        nonlocal cursor
+        tag = local(node)
+        if tag in {"sec", "notes"}:
+            heading = node.find("{*}title")
+            if heading is not None and (name := xml_text(heading).strip()):
+                path = (*path, name)
+        if (not len(node) or tag in {"article-title", "title", "p", "table-wrap", "caption"}
+                or (include_graphic_refs and tag == "fig")):
+            for part in paragraphs(node):
+                end = cursor + len(part)
+                if path:
+                    if spans and spans[-1]["path"] == path and spans[-1]["end"] + 2 == cursor:
+                        spans[-1]["end"] = end
+                    else:
+                        spans.append({"start": cursor, "end": end, "path": path})
+                parts.append(part)
+                cursor = end + 2
+        else:
+            for child in node:
+                append_body(child, path)
+
+    if body is not None:
+        if section_spans is None:
+            parts.extend(paragraphs(body))
+        else:
+            append_body(body, ())
+    if require_body and not any(part.strip() for part in parts[prefix_count:]):
+        return None
     back = next((e for e in root if local(e) == "back"), None)
+    if reference_lookup is not None and body is not None:
+        reference_lookup.update(_cited_references(body, back))
     if back is not None:
         for node in back:
-            if local(node) in {"app-group", "sec", "supplementary-material"}:
-                parts.extend(paragraphs(node))
+            note_type = node.get("notes-type", "").casefold() if local(node) == "notes" else ""
+            availability = body is not None and note_type in {"data-availability", "code-availability"}
+            if local(node) in {"app-group", "sec", "supplementary-material"} or note_type == "coi-statement" or availability:
+                if section_spans is None:
+                    parts.extend(paragraphs(node))
+                else:
+                    append_body(node, ())
+    if section_spans is not None:
+        section_spans.extend(spans)
     return "\n\n".join(parts) or None
+
+
+def _cited_references(body, back):
+    """Resolve visible JATS cross-reference labels within this article only."""
+    targets, refs = {}, {}
+
+    def collect(node, *, in_body):
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag in {"sub-article", "response"}:
+            return
+        if tag == "ref-list":
+            for ref in node.findall("{*}ref"):
+                if key := ref.get("id"):
+                    refs[key] = None if key in refs else ref
+            for nested in node.findall("{*}ref-list"):
+                collect(nested, in_body=False)
+            return
+        if in_body and tag == "xref" and node.get("ref-type") == "bibr":
+            label = "".join(node.itertext()).strip()
+            if label:
+                targets.setdefault(label, set()).update((node.get("rid") or "").split() or [""])
+        for child in node:
+            collect(child, in_body=in_body)
+
+    collect(body, in_body=True)
+    if back is not None:
+        collect(back, in_body=False)
+    result = {}
+    for label, ids in targets.items():
+        if len(ids) != 1:
+            continue
+        node = refs.get(next(iter(ids)))
+        if node is None:
+            continue
+        locators = []
+        for element in node.iter():
+            kind = element.get("pub-id-type") or element.get("ext-link-type")
+            value = (element.get("{http://www.w3.org/1999/xlink}href") or element.text or "").strip()
+            if kind == "pmid" and re.fullmatch(r"[0-9]+", value):
+                locators.append("PMID " + value)
+            elif kind == "doi" and re.fullmatch(r"10\.\d{4,9}/\S+", _doi(value)):
+                locators.append("DOI " + _doi(value))
+        if locators:
+            result[label] = ", ".join(dict.fromkeys(locators))
+    return result
+
+
+def reference_locators(text, references, *, limit=6):
+    """Resolve only cross-references visible in the supplied passage."""
+    if not references:
+        return []
+    labels = dict.fromkeys(re.findall(r"\[article-ref:([^\]\n]+)\]", text))
+    return [f"{label} → {references[label]}" for label in labels if label in references][:limit]
+
+
+def reference_navigation(text, references):
+    rows = reference_locators(text, references)
+    if not rows:
+        return ""
+    return ("\nPaper's own bibliography (lookup leads only). Fetch the cited work separately "
+            "for details it supplies about reused data or methods.\n" + "\n".join(rows))
+
+
+def sectioned_passages(source):
+    """Label stored passages only when their URL and offsets still match the body."""
+    passages = source.get("_evidence_passages")
+    spans = source.get("_body_sections") or []
+    body = source.get("fetched_content")
+    if not passages or not spans or not isinstance(body, str):
+        return passages
+    result = []
+    for passage in passages:
+        start, end = passage["start"], passage["end"]
+        if (passage.get("url") == source.get("_body_url")
+                and body[start:end] == passage.get("text")):
+            overlaps = [
+                f"{max(start, span['start'])}–{min(end, span['end'])}: " + " / ".join(span["path"])
+                for span in spans if span["start"] < end and span["end"] > start
+            ]
+            if overlaps:
+                passage = dict(passage, section_context="Article section for the cited character ranges: "
+                               + "; ".join(overlaps) + ".")
+        result.append(passage)
+    return result
 
 
 def _graphic_assets(figure):
@@ -153,7 +334,9 @@ def article_graphics(xml, record, pmid=None):
     """
     if article_text(xml, record, pmid, require_body=True) is None:
         return None
-    root = ET.fromstring(xml)
+    root = _article_root(xml)
+    if root is None:
+        return None
     local = lambda node: node.tag.rsplit('}', 1)[-1]
     meta = next(node for node in root.iter() if local(node) == 'article-meta')
     own_ids = {node.get('pub-id-type'): ''.join(node.itertext()).strip()
@@ -238,6 +421,135 @@ def publisher_article_ids(page):
     metadata = Metadata()
     metadata.feed(page)
     return identity_fields(metadata.ids), metadata.links
+
+
+def publisher_byline(page, url, known):
+    """Retain ordered contributor fields from the matching article's HTML head."""
+    from bs4 import BeautifulSoup, SoupStrainer
+
+    head = BeautifulSoup(page, "html.parser", parse_only=SoupStrainer("head"))
+    ids, _ = publisher_article_ids(str(head))
+    shared = known.keys() & ids.keys()
+    if not shared or any(known[key] != ids[key] for key in shared):
+        return None
+    fields = []
+    for tag in head.find_all("meta", attrs={"name": True, "content": True}):
+        name = tag["name"].lower()
+        if name in {"citation_author", "citation_author_institution"} and tag["content"].strip():
+            fields.append([name, tag["content"].strip()])
+    return {"url": url, "fields": fields} if fields else None
+
+
+def publisher_preview_text(page):
+    """Read exposed sections of an explicitly marked publisher subscription preview."""
+    if "institution-access-preview" not in page and "c-status-message--info" not in page:
+        return None
+    from bs4 import BeautifulSoup
+    document = BeautifulSoup(page, "html.parser")
+    marker = document.select_one('[data-test="institution-access-preview"]')
+    if marker is None:
+        for note in document.select("article .c-article-body > .c-notes > .c-status-message--info"):
+            if "preview of subscription content" in note.get_text(" ", strip=True).casefold():
+                marker = note
+                break
+    article = marker.find_parent("article") if marker else None
+    if article is None:
+        return None
+    # The remaining page can contain other papers' recommendations, a whole
+    # bibliography and institutional access options. Keep the article's own
+    # visible scientific sections and captions with their headings.
+    blocks = article.select('[itemprop="articleBody"], section[data-title="Abstract" i], '
+                            'section[data-title="Key points" i], section[data-title="Introduction" i], '
+                            'section[data-title="Methods" i], section[data-title="Results" i], '
+                            'section[data-title="Discussion" i], section[data-title="Data availability" i], '
+                            'section[data-title="Code availability" i], figure')
+    for node in article.select('[data-test="article-recommendations"], [data-title="Inline Recommendations" i], '
+                               '[role="doc-bibliography"], section[data-title="References" i]'):
+        node.decompose()
+    selected = {id(block) for block in blocks if block.parent is not None}
+    return "\n\n".join(publisher_article_text(str(block)) for block in blocks
+                        if id(block) in selected and not any(id(parent) in selected for parent in block.parents))
+
+
+
+def publisher_html_view(page, url):
+    """Distinguish an explicitly marked abstract view from its full-text target."""
+    from bs4 import BeautifulSoup
+    from urllib.parse import urljoin, urlsplit
+
+    document = BeautifulSoup(page, "html.parser")
+    full = document.select_one(".fulltext-view")
+    portal = document.select_one(".rendering_researchoutput_abstractportal")
+    if portal and full is None and not document.select_one('[itemprop="articleBody"]'):
+        links = []
+        for entry in document.select("ul.documents .document"):
+            label = entry.get_text(" ", strip=True).casefold()
+            link = entry.select_one("a.document-link[href]")
+            if not link or not any(v in label for v in ("final published version", "accepted manuscript", "accepted author manuscript")):
+                continue
+            target = urljoin(url, link["href"])
+            origin, dest = urlsplit(url), urlsplit(target)
+            if dest.scheme == "https" and dest.netloc == origin.netloc and dest.path.lower().endswith(".pdf"):
+                links.append(target)
+        return "", portal.get_text(" ", strip=True), links
+    preview = document.select_one(".abstract-view")
+    body = ""
+    if full is not None:
+        for section in full.select(".ref-list, .references, nav, footer"):
+            section.decompose()
+        body = publisher_article_text(str(full))
+        if len(body) >= 400:
+            return body, "", []
+        # A subscription landing page leaves only section labels in its full
+        # view stub; what it does expose is the summary.
+        node = document.select_one('[class*="author-abstract"], [class*="abstract"]')
+        meta = document.select_one('meta[name="citation_abstract"][content]')
+        summary = node.get_text(" ", strip=True) if node is not None else ""
+        if len(summary) < 100 and meta is not None:
+            summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
+        return ("" if summary else body), (summary or body), []
+    article = document.find("article") or document.find("main")
+    if article is None and document.select_one('[itemprop="articleBody"]') is None:
+        # A repository index can identify the paper and offer a separate PDF
+        # while its own paragraphs contain only file controls and a license.
+        from .source_identity import canonical_url
+
+        abstract_url = document.select_one('meta[name="citation_abstract_html_url"][content]')
+        dc_abstract = document.select_one('meta[name="dcterms.abstract" i][content]')
+        if (abstract_url and dc_abstract and dc_abstract["content"].strip()
+                and canonical_url(url) and canonical_url(urljoin(url, abstract_url["content"])) == canonical_url(url)
+                and document.select_one('meta[name="citation_pdf_url"][content]')):
+            return "", dc_abstract["content"].strip(), []
+    abstract_selector = ('.abstract, #abstract, [itemprop="abstract"], [role="doc-abstract"], '
+                         '[class*="author-abstract"]')
+    abstract = (preview or article or document).select_one(abstract_selector)
+    if preview is None:
+        if abstract is None or article is None:
+            return publisher_article_text(page), "", []
+        # A structured abstract can contain its own Methods and Results headings.
+        # Check the remaining article for content only after detaching it.
+        abstract.extract()
+        for element in article.select("nav, footer, header, aside, .references, .ref-list"):
+            element.decompose()
+        # Navigation and access labels also come as paragraphs; only real
+        # article text is worth preferring over the summary.
+        if (any(element.get_text(" ", strip=True) for element in article.select("p, table, figcaption"))
+                and len(publisher_article_text(str(article))) >= 600):
+            return publisher_article_text(page), "", []
+
+    links = []
+    for node in document.select('meta[name="citation_fulltext_html_url"], a[data-trigger="full-text"]'):
+        href = node.get("content") or node.get("href")
+        if href:
+            target = urljoin(url, href)
+            if urlsplit(target).scheme == "https" and target != url and target not in links:
+                links.append(target)
+    summary = publisher_article_text(str(abstract)) if abstract else ""
+    meta = document.select_one('meta[name="citation_abstract"][content]')
+    if len(summary) < 100 and meta is not None:
+        summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
+    # Without a summary the stub's own text is all this view has.
+    return ("" if summary else body), (summary or body), links
 
 
 def publisher_article_text(page):

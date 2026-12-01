@@ -707,14 +707,7 @@
                 );
             }
 
-            // Clear any prior egress-scope error as soon as the user
-            // changes the dropdown — keeps the red border / message
-            // from sticking around once the user has acknowledged the
-            // issue. Only this field's inline error is wiped: an
-            // unrelated query-required / model-required error must
-            // still be visible to the user. Submit-owned alert
-            // toasts are also dismissed so a stale message stops
-            // being announced on the next interaction.
+            // Dismiss stale submit alerts while preserving errors on other fields.
             if (egressScopeInput) {
                 egressScopeInput.addEventListener('change', () => {
                     if (researchValidator) {

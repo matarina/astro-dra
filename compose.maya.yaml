@@ -1,0 +1,17 @@
+services:
+  maya-relay:
+    image: python:3.12-alpine
+    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deployment/proxy_relay.py:/srv/relay.py:ro
+    command: ["python", "/srv/relay.py", "--port", "18080"]
+    restart: unless-stopped
+  local-deep-research:
+    environment:
+      DRA_REVISION_THINKING_TOKENS: ${DRA_REVISION_THINKING_TOKENS:-2048}
+      DRA_REVISION_MODE: ${DRA_REVISION_MODE:-always}
+    depends_on:
+      maya-relay:
+        condition: service_started

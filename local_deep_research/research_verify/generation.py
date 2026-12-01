@@ -76,7 +76,9 @@ GROUNDING_INSTRUCTIONS = """Evidence and citation instructions:
   `nonformal` and `conflict` are leads or identity warnings. Keep such labels
   visible and do not rewrite a lead into a formally published paper.
 - For requested journal metrics such as IF/JIF, use each paper's supplied JCR
-  receipt and its metric year. Apply the user's cutoff and sort direction to
+  receipt. Report the metric year and identify the metric source using its
+  supplied URL. A shared source and year can be stated once for a whole table.
+  Apply the user's cutoff and sort direction to
   the supplied values even when the receipt is for display. A different metric
   year cannot verify the requested year. Label missing or unavailable requested
   values as unverified and use the recorded reason where available. Never add estimates.
@@ -87,13 +89,11 @@ GROUNDING_INSTRUCTIONS = """Evidence and citation instructions:
   keyword, or citation context.
 - Attribute each reported value to the entity, comparison and procedure the
   source measured. Preserve distinctions the source makes between fields.
-- When the scope contract requests a language, use the source language field
-  when present. Keep other-language records in a clearly labelled supplement
-  and do not let them silently carry the requested-language summary. If no
-  supplied record has a confirmed match for the requested language, say so
-  before any supplement; writing the report in that language does not make an
-  English source a Chinese source. Do not infer language from the user's
-  prompt, title translation, journal location or author affiliation.
+- Distinguish the requested language of the report from the requested language
+  of its sources. For a source-language requirement, use the publication
+  language in the record. A translated abstract alone cannot establish it.
+  Keep the requested evidence set in scope. Include other-language material
+  only when the user allows it, and identify its role separately.
 - Treat hard selection conditions such as publication year, study type,
   platform and minimum IF/JIF as separate fields. If any
   condition has no authoritative value in the supplied material, label the
@@ -186,6 +186,19 @@ def source_material(source: dict) -> tuple[str, str]:
 
     fetched = source.get("fetched_content")
     if isinstance(fetched, str) and fetched.strip():
+        if source.get("_body_url") and source.get("_body_acquisition") in {
+            "retrieved_full_text", "retrieved_publisher_text", "retrieved_publisher_preview", "retrieved_repository_pdf"
+        }:
+            # Article routes preserve their acquired body separately from the
+            # initial search record, which commonly remains typed as abstract.
+            basis = ("retrieved article text (publisher preview only)"
+                     if source["_body_acquisition"] == "retrieved_publisher_preview"
+                     else "retrieved article text (published-paper completeness unconfirmed)")
+            if (fulltext or primary == abstract) and primary.strip() and primary not in fetched:
+                if fetched in primary:
+                    return primary, basis if fulltext else "abstract (not the full paper)"
+                return primary + "\n\n" + fetched, basis
+            return fetched, basis
         if not primary or basis == "search snippet":
             return fetched, "retrieved page excerpt (completeness unconfirmed)"
         if fetched not in primary and primary not in fetched:
@@ -248,8 +261,34 @@ def page_excerpts(text: str, query: str, budget: int = 18_000, *, compound_terms
     return "\n\n[... source excerpt boundary ...]\n\n".join(p.text for p in windows)
 
 
+def _budgeted_passages(passages, budget):
+    """Keep located reader selections before spending the remaining space on context."""
+    def cost(passage):
+        return len(passage["text"]) + len(passage["url"]) + len(passage.get("section_context", "")) + 75
+
+    def contains(outer, inner):
+        offset = inner["start"] - outer["start"]
+        return (inner["url"] == outer["url"] and 0 <= offset and inner["end"] <= outer["end"]
+                and outer["text"][offset:offset + len(inner["text"])] == inner["text"])
+
+    chosen = []
+    ranked = sorted(passages, key=lambda p: (
+        p.get("method") != "located_focus_sentence", not p.get("focused_reread"),
+    ))
+    for item in ranked:
+        if any(contains(previous, item) for previous in chosen):
+            continue
+        # Upgrade short selected sentences to their surrounding original window
+        # only if all other retained passages can stay within the same budget.
+        remaining = [previous for previous in chosen if not contains(item, previous)]
+        if sum(cost(previous) for previous in remaining) + cost(item) <= budget:
+            chosen = [*remaining, item]
+    return chosen or ranked[:1]
+
+
 def _source_blocks(documents, query, views=None, *, complete_acquired=False,
-                   source_queries=None, compound_terms=False, passage_chars=None):
+                   source_queries=None, compound_terms=False, passage_chars=None, body_excerpt_budget=0,
+                   include_additional_metadata=True, max_view_chars=None):
     for doc in documents:
         meta = doc.metadata
         source_query = (source_queries or {}).get(int(meta['index']), query)
@@ -263,19 +302,33 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         passages = meta.get("_evidence_passages") or []
         if passages:
             if passage_chars is not None:
-                chosen, remaining = [], passage_chars
-                for item in passages:
-                    cost = len(item["text"]) + len(item["url"]) + 75
-                    if cost <= remaining:
-                        chosen.append(item)
-                        remaining -= cost
-                passages = chosen or passages[:1]
-            text = abstract + "\n\n" + "\n\n".join(
+                passages = _budgeted_passages(passages, passage_chars)
+            has_body = text != abstract and bool(text.strip()) and str(meta.get("evidence_type", "")).startswith(("retrieved full text", "retrieved article text"))
+            body_fits = complete_acquired and has_body
+            context = text if body_fits else abstract
+            additional_body = False
+            if has_body and not body_fits and body_excerpt_budget and passage_chars is None:
+                remaining = body_excerpt_budget - len(abstract) - sum(len(p["text"]) for p in passages)
+                if remaining >= 600:
+                    excerpt = page_excerpts(text, source_query, min(6000, remaining),
+                                            compound_terms=compound_terms)
+                    if excerpt and not any(excerpt in p["text"] for p in passages):
+                        context += "\n\nADDITIONAL ACQUIRED TEXT (selected excerpts):\n" + excerpt
+                        additional_body = True
+            if body_fits and abstract and abstract not in context:
+                context = abstract + "\n\n" + context
+            text = context + "\n\n" + "\n\n".join(
                 f"ORIGINAL PASSAGE ({item['url']}, characters {item['start']}–{item['end']}):\n"
-                + item["text"] for item in passages
+                + (item["section_context"] + "\n" if item.get("section_context") else "")
+                + ("Passage text is included above." if body_fits and item["text"] in context else item["text"])
+                for item in passages
             )
             scope = "; verified text locations in acquired material"
-            view_kind = "retained_source_passages"
+            view_kind = "complete_acquired_text" if body_fits else "retained_source_passages"
+            if body_fits:
+                scope = "; complete acquired text and located passages; published-paper completeness unconfirmed"
+            elif additional_body:
+                scope += "; additional query-selected excerpts from the acquired body"
         elif not text.strip() and not abstract.strip():
             scope = "; no source text supplied"
             view_kind = "metadata_only"
@@ -304,6 +357,17 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         else:
             scope = ""
             view_kind = "acquired_text"
+        if max_view_chars is not None and len(text) > max_view_chars:
+            if abstract and len(abstract) <= max_view_chars:
+                text = abstract
+                scope = "; complete supplied abstract for this review"
+                view_kind = "review_abstract_only"
+            else:
+                original = doc.page_content or abstract or "\n\n".join(item["text"] for item in passages)
+                text = page_excerpts(original, source_query, max_view_chars, compound_terms=compound_terms)
+                scope = "; selected excerpts for this review claim; other material not shown"
+                view_kind = "selected_review_excerpts"
+            passages = []
         # Identity metadata is single-line so it cannot accidentally create a
         # second numbered source block. Source text is otherwise left untouched.
         title = " ".join(str(meta.get("title") or "").splitlines())
@@ -321,14 +385,32 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         metric_key = next((key for key in metric_keys
                            if meta.get(key) not in (None, "", [], {})), None)
         if metric_key is not None:
-            identity += f"Impact-factor metadata ({metric_key}): {meta[metric_key]}\n"
-        if meta.get("_body_acquisition"):
+            check = meta.get("_jcr_check") or {}
+            metric = str(meta[metric_key])
+            if (check.get("status") == "found" and check.get("metric_year") and check.get("source_url")
+                    and str(check.get("impact_factor")) == metric):
+                metric = (f"{metric} ([{check['metric_year']} Journal Impact Factor]"
+                          f"(<{check['source_url']}>))")
+            identity += f"Impact-factor metadata ({metric_key}): {metric}\n"
+        access = {
+            "human_verification": "The headed browser stopped at human verification.",
+            "paywall": "The headed browser showed an explicit purchase or subscription requirement.",
+            "standalone_abstract": "The source is published as an abstract and the archive contains no article body.",
+            "unresolved": "Full-text access remains unconfirmed.",
+        }.get(meta.get("_fulltext_access"))
+        if access:
+            identity += f"Full-text access: {access}\n"
+        elif meta.get("_body_acquisition"):
             identity += f"Body acquisition: {meta['_body_acquisition']}\n"
+        if meta.get("_body_version"):
+            identity += "Retrieved copy (version or retrieval route): " + " ".join(
+                str(meta["_body_version"]).splitlines()) + "\n"
         if meta.get("_jcr_check"):
             check = meta["_jcr_check"]
             identity += "jcr_mcp status: " + str(check.get("status", "unknown")) + "\n"
-            identity += "jcr_mcp metric year: " + str(check.get("metric_year") or check.get("requested_metric_year") or "unknown") + "\n"
+            identity += "jcr_mcp metric year: " + str(check.get("metric_year") or "unavailable") + "\n"
             identity += "jcr_mcp provenance: " + json.dumps({
+                "requested_metric_year": check.get("requested_metric_year"),
                 "metric_source": check.get("metric_source"),
                 "source_url": check.get("source_url"),
                 "missing_reason": check.get("missing_reason"),
@@ -356,9 +438,19 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
                                              ("publication_types", "publication_types")):
             if original_key in extra_metadata and extra_metadata[original_key] == meta.get(displayed_key):
                 extra_metadata.pop(original_key)
-        if extra_metadata:
+        if extra_metadata and include_additional_metadata:
+            affiliations = extra_metadata.get("affiliations")
+            if isinstance(affiliations, list) and all(isinstance(value, str) for value in affiliations):
+                positions = {value: index for index, value in enumerate(dict.fromkeys(affiliations))}
+                if len(positions) < len(affiliations):
+                    indexed = {"unique_values": list(positions),
+                               "original_order_zero_based": [positions[value] for value in affiliations]}
+                    if len(json.dumps(indexed, ensure_ascii=False)) < len(json.dumps(affiliations, ensure_ascii=False)):
+                        extra_metadata["affiliations"] = indexed
             identity += "Source metadata (original keys): " + json.dumps(
                 extra_metadata, ensure_ascii=False) + "\n"
+        elif extra_metadata:
+            identity += "Additional source metadata omitted from this review view.\n"
         if meta.get("publication_types"):
             identity += "Publication types: " + ", ".join(map(str, meta["publication_types"])) + "\n"
         if meta.get("source_kind") or meta.get("publication_status"):
@@ -404,7 +496,11 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         # Describe this actual supplied view, rather than applying the original
         # abstract record's label to subsequently acquired text as well.
         evidence_type = meta.get('evidence_type', 'retrieved text (scope unconfirmed)')
-        if view_kind == 'metadata_only':
+        if view_kind == 'selected_review_excerpts':
+            evidence_type = 'excerpts of acquired material'
+        elif view_kind == 'review_abstract_only':
+            evidence_type = 'abstract'
+        elif view_kind == 'metadata_only':
             evidence_type = 'metadata only; no source text supplied'
         elif view_kind == 'complete_acquired_text':
             evidence_type = 'complete acquired text supplied; published-paper completeness unconfirmed'
@@ -507,8 +603,9 @@ def format_source_documents(documents, query: str = "", *, selector=None,
     # without an optional trace/scope collector. Callers use it to bind quotes
     # and source IDs; absence of tracing must not erase those bindings.
     views: list[dict[str, Any]] = []
-    blocks = list(_source_blocks(documents, query, views,
-                                 source_queries=source_queries, compound_terms=compound_terms))
+    blocks = list(_source_blocks(documents, query, views, source_queries=source_queries,
+                                 compound_terms=compound_terms,
+                                 body_excerpt_budget=max_chars // max(1, len(documents)) - 1300))
     if trace:
         trace.record("source_material_views", {"sources": views})
     required_ids = {int(i) for i in required_ids}
@@ -536,8 +633,10 @@ def format_source_documents(documents, query: str = "", *, selector=None,
         material = SourceMaterial(rendered, registry)
         return material
 
-    prechecked_ids = {int(doc.metadata["index"]) for doc in documents
-                      if doc.metadata.get("_screened_task") and doc.metadata.get("_evidence_passages")}
+    focused_ids = {int(doc.metadata["index"]) for doc in documents
+                   if doc.metadata.get("_focused_reread") and doc.metadata.get("_evidence_passages")}
+    prechecked_ids = focused_ids | {int(doc.metadata["index"]) for doc in documents
+                                   if doc.metadata.get("_screened_task") and doc.metadata.get("_evidence_passages")}
     prechecked = [(i, b) for i, b in blocks if int(i) in prechecked_ids - required_ids]
     blocks = [(i, b) for i, b in blocks if int(i) not in required_ids | prechecked_ids]
     # Already-read sources can carry several selections per paper. Keep whole
@@ -548,11 +647,17 @@ def format_source_documents(documents, query: str = "", *, selector=None,
     if prechecked and sum(len(block) + 2 for _, block in prechecked) > read_budget:
         prechecked_docs = [doc for doc in documents if int(doc.metadata["index"]) in prechecked_ids - required_ids]
         compact_views: list[dict[str, Any]] = []
-        passage_chars = max(3200, read_budget // len(prechecked_docs) - 1300)
-        prechecked = list(_source_blocks(
-            prechecked_docs, query, compact_views, source_queries=source_queries,
-            compound_terms=compound_terms, passage_chars=passage_chars,
-        ))
+        # A commissioned reread serves both ordinary paper context and the
+        # identified evidence gap. Give those papers a second passage share.
+        focused = focused_ids - required_ids
+        share = read_budget // (len(prechecked_docs) + len(focused))
+        prechecked = []
+        for doc in prechecked_docs:
+            shares = 2 if int(doc.metadata["index"]) in focused else 1
+            prechecked.extend(_source_blocks(
+                [doc], query, compact_views, source_queries=source_queries,
+                compound_terms=compound_terms, passage_chars=max(3200, shares * share - 1300),
+            ))
         compact_by_id = {int(view["index"]): view for view in compact_views}
         views = [compact_by_id.get(int(view["index"]), view) for view in views]
     batches = []
@@ -596,14 +701,19 @@ Source IDs:
             trace.record("source_selection_request", {"batch": number, "batches": len(batches),
                          "allowed_ids": list(lookup), "requested_count": count, "prompt": prompt})
 
+        transport_failed = False
+
         def invoke(prompt):
+            nonlocal transport_failed
             if transport_unavailable.is_set():
+                transport_failed = True
                 raise ConnectionError("optional source selector is unavailable")
             if trace:
                 trace.record("source_selection_attempt", {"batch": number, "prompt": prompt})
             try:
                 return selector(prompt)
             except Exception:
+                transport_failed = True
                 transport_unavailable.set()
                 raise
 
@@ -614,7 +724,8 @@ Source IDs:
             logger.warning("Source selection batch {}/{} incomplete ({})",
                            number, len(batches), error_type)
             receipt = {"batch": number, "selected_ids": [], "pending_ids": list(lookup),
-                       "status": "screening_incomplete", "error_type": error_type}
+                       "status": "screening_incomplete", "error_type": error_type,
+                       "transport_failed": transport_failed}
             if trace:
                 trace.record("source_selection_result", receipt)
             return [], receipt
@@ -628,7 +739,18 @@ Source IDs:
         with ThreadPoolExecutor(max_workers=min(3, len(batches))) as pool:
             futures = [pool.submit(copy_context().run, screen, number, batch)
                        for number, batch in enumerate(batches, 1)]
-            ranked, errors = zip(*(future.result() for future in futures))
+            results = [future.result() for future in futures]
+        # A sibling batch that completed proves the outage was at least partial.
+        # Reopen the selector once, retry pending transport failures in order,
+        # and keep the original pending receipts if the connection fails again.
+        if transport_unavailable.is_set() and any(error is None for _, error in results):
+            transport_unavailable.clear()
+            for offset, (_, error) in enumerate(results):
+                if error and error["transport_failed"]:
+                    results[offset] = screen(offset + 1, batches[offset])
+                    if transport_unavailable.is_set():
+                        break
+        ranked, errors = zip(*results)
     ranked_batches = list(ranked)
     batch_errors = [error for error in errors if error]
     failures = len(batch_errors)
@@ -642,6 +764,19 @@ Source IDs:
         eligible = prechecked + newly_screened
     else:
         eligible = [item for pair in zip_longest(prechecked, newly_screened) for item in pair if item]
+    # A focused reread was commissioned for an identified gap. Carry its
+    # acquired evidence forward before ordinary discovery hits fill the budget.
+    eligible.sort(key=lambda item: int(item[0]) not in focused_ids)
+    # Reuse positive retrieval-stage screening only after confirmed writer
+    # selections have had their space. Unjudged hits and papers the writer
+    # selector explicitly passed over do not enter through this fallback.
+    failed_ids = {index for error in batch_errors for index in error["pending_ids"]}
+    earlier_matches = {int(doc.metadata["index"]) for doc in documents
+                       if doc.metadata.get("_screened_task")
+                       and doc.metadata.get("relevance_filter_status") == "screened"} & failed_ids
+    if earlier_matches:
+        groups = [[item for item in batch if int(item[0]) in earlier_matches] for batch in batches]
+        eligible.extend(item for group in zip_longest(*groups) for item in group if item)
     for item in eligible:
         cost = len(item[1]) + 2
         if used + cost <= available:
@@ -656,10 +791,19 @@ Source IDs:
               "source records are separate sets. Their counts must not be treated as a "
               "publication or requested-paper count. Source IDs retain their original "
               "values; gaps are intentional.\n\n")
+    selected_ids = {int(index) for index, _ in selected}
+    omitted_screened = [int(index) for index, _ in (*prechecked, *newly_screened)
+                        if int(index) not in selected_ids]
+    if omitted_screened:
+        notice += (f"{len(omitted_screened)} other previously read or selected sources could not fit in this "
+                   "initial packet. Missing material cannot establish the absence of a finding.\n\n")
     if failures:
-        pending = [i for error in batch_errors for i in error["pending_ids"]]
-        notice += (f"Screening incomplete for {len(pending)} candidates. They are retained "
-                   "in the source registry for follow-up and do not count as selected.\n\n")
+        reused = [int(index) for index, _ in selected if int(index) in earlier_matches]
+        notice += (f"Writer selection was incomplete for {len(failed_ids)} candidates. "
+                   f"{len(reused)} previously screened search matches are included for direct reading. "
+                   "Their study eligibility requires evidence in the supplied records.\n\n")
+        if trace:
+            trace.record("writer_reused_search_matches", {"source_ids": reused})
     if reading_scope is not None:
         selected_ids = {int(index) for index, _ in selected}
         reading_scope.extend(v for v in views if int(v["index"]) in selected_ids)
@@ -673,6 +817,8 @@ Source IDs:
             "required_ids": sorted(required_ids),
             "fallback_batches": failures,
             "batch_errors": batch_errors,
+            "screened_ids_omitted_for_budget": omitted_screened,
+            "reused_search_match_ids": [int(i) for i, _ in selected if int(i) in earlier_matches],
             "context_chars": len(rendered),
             "context_sha256": hashlib.sha256(rendered.encode()).hexdigest(),
         })

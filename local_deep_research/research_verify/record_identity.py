@@ -9,6 +9,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from .publisher_identity import normalized_pii
 from .textutil import extract_doi, normalize_title
 
 
@@ -55,13 +56,18 @@ def make_record_provenance(provider, record):
         if not record_id or record.get("error"):
             return None
         pmid, pmcid, doi = record_id, "", extract_doi(record.get("doi"))
+        serial_piis = set()
         for item in record.get("articleids") or []:
             if not isinstance(item, dict):
                 continue
             if item.get("idtype") == "doi" and not doi:
                 doi = extract_doi(item.get("value"))
+            if item.get("idtype") == "pii":
+                serial_piis.add(normalized_pii(item.get("value")))
             if item.get("idtype") == "pmc":
                 pmcid = str(item.get("value") or "").upper()
+        if len(serial_piis) == 1 and None not in serial_piis:
+            ids["serial_pii"] = serial_piis.pop()
         title, record_type, state = _title(record.get("title")), record.get("pubtype") or [], "indexed_record"
     else:
         doi = extract_doi(record.get("DOI"))
@@ -135,7 +141,8 @@ def bind_record_provenance(source, source_ids, receipt):
         return {**evidence, "status": "candidate", "reason": "record_title_unavailable"}
     # Same-ID bibliographic comparison uses the validator's existing cosmetic
     # normalization. This is not a title-only merge or scientific inference.
-    if local_title and normalize_title(local_title) != normalize_title(remote_title):
+    if (local_title and normalize_title(local_title) != normalize_title(remote_title)
+            and normalize_title(local_title) != normalize_title(_title(remote_title))):
         return {**evidence, "status": "conflict", "reason": "record_title_metadata_difference"}
     return {**evidence, "status": "confirmed", "reason": "api_record_metadata_bound",
             "record_state": receipt.get("record_state", "unknown"), "identifiers": ids,

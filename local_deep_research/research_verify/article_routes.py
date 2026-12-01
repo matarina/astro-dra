@@ -1,0 +1,177 @@
+"""Full-text locations and document formats used by the agent's paper reader."""
+
+import json
+import os
+import re
+from urllib.parse import parse_qs, quote, urlsplit
+from xml.etree import ElementTree
+
+from bs4 import BeautifulSoup
+
+from .source_identity import identity_fields
+
+
+def pmc_search_url(url):
+    """Return (is_search_page, unambiguous identifiers) for PMC search URLs."""
+    p = urlsplit(url)
+    if (p.hostname, p.path.rstrip("/")) not in {
+        ("pmc.ncbi.nlm.nih.gov", ""),
+        ("pmc.ncbi.nlm.nih.gov", "/search"),
+        ("www.ncbi.nlm.nih.gov", "/pmc"),
+        ("www.ncbi.nlm.nih.gov", "/pmc/search"),
+        ("ncbi.nlm.nih.gov", "/pmc"),
+    }:
+        return False, {}
+    terms = parse_qs(p.query).get("term", [])
+    term = terms[0].strip() if len(terms) == 1 else ""
+    if re.fullmatch(r"PMC\d+", term, re.I):
+        return True, {"pmcid": term.upper()}
+    if re.fullmatch(r"\d+", term):
+        return True, {"pmid": term}
+    if re.fullmatch(r"10\.\d{4,9}/\S+", term, re.I):
+        return True, {"doi": term.lower()}
+    return True, {}
+
+
+def page_kind(page):
+    soup = BeautifulSoup(page, "html.parser")
+    heading = " ".join(
+        e.get_text(" ", strip=True).lower() for e in soup.select("title,h1,h2")
+    )
+    if any(
+        s in heading
+        for s in (
+            "just a moment",
+            "performing security verification",
+            "checking your browser",
+            "verify you are human",
+            "access denied",
+            "recaptcha",
+            "there was a problem providing the content",
+        )
+    ):
+        return "access_challenge"
+    if soup.select_one(
+        'script[src*="/challenge-platform/"],iframe[src*="challenges.cloudflare.com"]'
+    ):
+        return "access_challenge"
+    if (
+        "redirecting" in heading
+        or soup.select_one('meta[http-equiv="refresh" i]')
+        or (
+            soup.find("script")
+            and any(
+                s in soup.get_text(" ", strip=True).lower()
+                for s in ("enable javascript", "requires javascript")
+            )
+        )
+        or (
+            soup.find("script")
+            and soup.select_one("#root:empty,#app:empty,#__next:empty")
+        )
+    ):
+        return "dynamic_page"
+    return "html"
+
+
+def open_locations(client, doi):
+    """Resolve a DOI to versioned locations. Use an actual contact if configured."""
+    key = quote(doi, safe="/")
+    email = os.environ.get("UNPAYWALL_EMAIL")
+    providers = [
+        (
+            "openalex",
+            "https://api.openalex.org/works/https://doi.org/" + key,
+            {"select": "doi,locations"},
+        )
+    ]
+    if email:
+        providers.insert(
+            0, ("unpaywall", "https://api.unpaywall.org/v2/" + key, {"email": email})
+        )
+    for provider, endpoint, params in providers:
+        try:
+            data = json.loads(client.read(endpoint, params=params))
+            if (
+                not isinstance(data, dict)
+                or identity_fields({"doi": data.get("doi")}).get("doi") != doi
+            ):
+                continue
+            for row in (
+                data.get("oa_locations" if provider == "unpaywall" else "locations")
+                or []
+            ):
+                if provider == "openalex" and not row.get("is_oa"):
+                    continue
+                version = row.get("version") or "unknown"
+                for field in (
+                    "url_for_pdf",
+                    "pdf_url",
+                    "url_for_landing_page",
+                    "landing_page_url",
+                ):
+                    url = row.get(field)
+                    if url and urlsplit(url).scheme == "https":
+                        yield url, version, field in ("url_for_pdf", "pdf_url")
+        except (OSError, ValueError):
+            continue
+
+
+def elsevier_body(client, doi):
+    api_key = os.environ.get("ELSEVIER_API_KEY")
+    if not api_key:
+        client.events.append(
+            {"provider": "elsevier", "status": "api_key_not_configured"}
+        )
+        return None
+    url = "https://api.elsevier.com/content/article/doi/" + quote(doi, safe="/")
+    raw = client.read_bytes(
+        url,
+        params={"view": "FULL", "httpAccept": "text/xml"},
+        headers={"X-ELS-APIKey": api_key},
+        limit=8_000_000,
+    )
+    root = ElementTree.fromstring(raw)
+    metadata = root.find(".//{*}coredata")
+    actual = metadata.findtext("{*}doi") if metadata is not None else None
+    if identity_fields({"doi": actual}).get("doi") != doi:
+        return None
+    body = root.find(".//{*}originalText//{*}body")
+    if body is None:
+        return None
+    passages = [
+        "".join(e.itertext()).strip()
+        for e in body.iter()
+        if e.tag.rsplit("}", 1)[-1] in {"para", "section-title", "simple-para"}
+    ]
+    text = "\n\n".join(filter(None, passages))
+    if text:
+        return {
+            "body": text[:500_000],
+            "url": url,
+            "status": "retrieved_publisher_text",
+            "version": "publishedVersion",
+        }
+
+
+def pdf_body(raw, *, first_page_matches=None):
+    if not raw.startswith(b"%PDF-"):
+        return None
+    from io import BytesIO
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    try:
+        document = PdfReader(BytesIO(raw))
+        parts, size = [], 0
+        for index, page in enumerate(document.pages):
+            text = page.extract_text() or ""
+            if index == 0 and first_page_matches is not None and not first_page_matches(text):
+                return None
+            parts.append(text)
+            size += len(text)
+            if size >= 500_000:
+                break
+        return "\n\n".join(parts).strip()[:500_000] or None
+    except (OSError, ValueError, PyPdfError):
+        return None

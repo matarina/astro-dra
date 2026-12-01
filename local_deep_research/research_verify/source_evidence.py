@@ -10,10 +10,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-import os
 from typing import Any
 
-from .source_identity import classify_source, publication_status, source_kind
+from .source_identity import canonical_url, classify_source, source_kind
 
 
 _MISSING = object()
@@ -148,7 +147,8 @@ class ArticleEvidenceClient:
 
     def fetch(self, source: dict) -> dict | None:
         """Fetch a cited body's original text, preserving provenance fields."""
-        if not isinstance(source, dict) or _body_available(source):
+        from .registration_access import registration_only
+        if registration_only() or not isinstance(source, dict) or _body_available(source):
             return None
         if self.fetcher is None:
             return None
@@ -172,7 +172,10 @@ class ArticleEvidenceClient:
             if link and hasattr(self.fetcher, "web"):
                 title = str(source.get("title") or source.get("name") or "article")
                 candidates = self.fetcher.web(title, url=str(link)) or []
-                candidate = next((item for item in candidates if item.get("fetched_content")), None)
+                # A web search may return other documents when the requested page fails.
+                requested_url = canonical_url(link)
+                candidate = next((item for item in candidates if item.get("fetched_content")
+                                  and requested_url and canonical_url(item.get("link")) == requested_url), None)
                 if candidate:
                     return {
                         "fetched_content": candidate["fetched_content"],

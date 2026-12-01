@@ -1,0 +1,20 @@
+services:
+  search-proxy-relay:
+    image: python:3.12-alpine
+    network_mode: host
+    volumes:
+      - ./deployment/proxy_relay.py:/srv/relay.py:ro
+    command:
+      - python
+      - /srv/relay.py
+      - --listen-host
+      - ${DRA_SEARCH_GATEWAY:?Set the DRA bridge gateway}
+      - --allowed-subnet
+      - ${DRA_SEARCH_SUBNET:?Set the DRA bridge subnet}
+      - --port
+      - "2089"
+    restart: unless-stopped
+  searxng:
+    depends_on:
+      search-proxy-relay:
+        condition: service_started

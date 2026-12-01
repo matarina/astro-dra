@@ -12,6 +12,7 @@ a running event loop.
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -67,6 +68,24 @@ def first_year(source: dict, keys: Iterable[str] = (
             year = normalize_year(source.get(key))
             if year is not None:
                 return year
+    return None
+
+
+def publication_date_bounds(source: dict) -> tuple[str, str] | None:
+    """Inclusive bounds at the precision of the supplied bibliographic date."""
+    for field in ("publication_date", "pubdate", "published", "date", "year"):
+        raw = str(source.get(field) or "").strip()
+        if not raw:
+            continue
+        for pattern in ("%Y-%m-%d", "%Y %b %d", "%Y %B %d", "%Y-%m", "%Y %b", "%Y %B", "%Y"):
+            try:
+                parsed = datetime.strptime(raw, pattern).date()
+            except ValueError:
+                continue
+            if pattern == "%Y":
+                return f"{parsed.year:04}-01-01", f"{parsed.year:04}-12-31"
+            upper = parsed if "%d" in pattern else parsed.replace(day=monthrange(parsed.year, parsed.month)[1])
+            return parsed.isoformat(), upper.isoformat()
     return None
 
 

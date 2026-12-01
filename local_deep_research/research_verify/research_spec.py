@@ -133,9 +133,9 @@ def format_research_spec(spec: ResearchSpec) -> str:
             "requested": spec.language,
             "match_field": "authoritative_source_language",
             "matching_records": "may support requested-language findings",
-            "mismatch_records": "label as supplemental; do not present as satisfying the language scope",
+            "mismatch_records": "include only when the user allows supplemental material; identify it separately",
             "unknown_records": "state language unknown rather than infer from title, prompt, journal, or affiliation",
-            "no_matches": "state that no supplied record has a confirmed language match before any supplement",
+            "no_matches": "state that no supplied record has a confirmed language match",
         }
     count_policy = {}
     if spec.requested_count is not None:

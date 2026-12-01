@@ -23,7 +23,6 @@ import argparse
 import asyncio
 import json
 
-import httpx
 from loguru import logger
 
 from .config import VerifyConfig, get_config

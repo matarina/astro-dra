@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from defusedxml import ElementTree as ET
@@ -10,7 +11,51 @@ from ...security.safe_requests import safe_get
 from ...security.secure_logging import logger
 from ..rate_limiting import RateLimitError
 from ..search_engine_base import BaseSearchEngine, Exposure, Sensitivity
-from research_verify.retrieval import service_get, xml_text
+from research_verify.retrieval import database_search, service_get, xml_text
+
+
+# NCBI serializes canonical Language and Date terms with field tags.
+# Only withhold hits when the complete executed expression consists of those
+# filters and the submitted query explicitly requested a topical field.
+_PUBMED_TOPIC_TOKEN = re.compile(
+    r'"[^"]*"|\[\s*(?P<topic>ti|title|tiab|title/abstract|tw|text word|mh|mesh|mesh terms)\s*\]'
+    r'|\b(?P<alternative>OR|NOT)\b', re.I,
+)
+_PUBMED_FILTER_TERM = re.compile(
+    r'"[^"]+"\[Language\]|(?:\d{4}(?:/\d{1,2}){0,2})(?::\d{4}(?:/\d{1,2}){0,2})?'
+    r'\[Date - (?:Publication|Create|Entry|MeSH|Modification)\]', re.I,
+)
+
+
+def _pubmed_interpretation(query, result):
+    translated = str(result.get("querytranslation") or "").strip()
+    messages = [str(item) for name in ("errorlist", "warninglist")
+                for values in (result.get(name) or {}).values() for item in values if item]
+    tokens = list(_PUBMED_TOPIC_TOKEN.finditer(query))
+    has_topic = any(token["topic"] for token in tokens)
+    residual, filters = _PUBMED_FILTER_TERM.subn(" ", translated)
+    metadata_only = filters and re.fullmatch(r"(?:\s|[()]|\b(?:AND|OR|NOT)\b)*", residual, re.I)
+    lost_topic = bool(has_topic and metadata_only)
+    if not lost_topic and not messages:
+        return "", False
+    feedback = ""
+    if translated:
+        count = result.get("count", "unknown")
+        feedback = f"PubMed executed: {translated[:1200]} (NCBI reported {count} records)."
+    if messages:
+        feedback += " PubMed messages: " + " | ".join(messages)[:600]
+    # A disjunction may intentionally admit a metadata-only branch.
+    withhold = lost_topic and not any(token["alternative"] for token in tokens)
+    if lost_topic:
+        feedback += " The executed query retained only metadata filters. The submitted topic field was omitted."
+        if withhold:
+            feedback += (" These records were withheld. The topic was required. Retry PubMed with an English "
+                         "indexed topic or MeSH term. The next PubMed query should have this form: "
+                         f"(<indexed topic>) AND ({translated}). Replace <indexed topic> with the article "
+                         "topic. The other clauses are already valid PubMed syntax.")
+        else:
+            feedback += " If this topic is required, use indexed terms and preserve the requested filters."
+    return feedback.strip(), withhold
 
 
 def _search_proxy_kwargs() -> dict:
@@ -209,24 +254,24 @@ Topic:
                 f"PubMed search query: '{query}' with max_results={self.max_results}"
             )
 
-            self._last_wait_time = self.rate_tracker.apply_rate_limit(
-                self.engine_type
-            )
-            logger.debug(
-                f"Applied rate limit wait: {self._last_wait_time:.2f}s"
-            )
-
-            # Execute search request
-            logger.debug(f"Sending request to PubMed API: {self.search_url}")
-            response = service_get(self.search_url, service="ncbi_eutils",
-                                   interval=0.11 if self.api_key else 0.35, get=safe_get,
-                                   params=params, **_search_proxy_kwargs())
-            logger.debug(f"PubMed API response status: {response.status_code}")
-
-            # Parse response
-            data = response.json()
-            id_list: list[str] = data["esearchresult"]["idlist"]
-            total_count = data["esearchresult"].get("count", "unknown")
+            with database_search("pubmed", self.search_url, params) as (cached, confirm_zero):
+                if cached:
+                    return []
+                self._last_wait_time = self.rate_tracker.apply_rate_limit(self.engine_type)
+                response = service_get(self.search_url, service="ncbi_eutils",
+                                       interval=0.11 if self.api_key else 0.35, get=safe_get,
+                                       params=params, **_search_proxy_kwargs())
+                data = response.json()
+                result = data["esearchresult"]
+                self.pubmed_query_feedback, withhold = _pubmed_interpretation(query, result)
+                if withhold:
+                    logger.warning(self.pubmed_query_feedback)
+                    return []
+                id_list: list[str] = result["idlist"]
+                total_count = result.get("count", "unknown")
+                if (200 <= response.status_code < 300 and id_list == [] and str(total_count) == "0"
+                        and not data.get("error") and not result.get("errorlist")):
+                    confirm_zero()
 
             logger.info(
                 f"PubMed search for '{query}' found {len(id_list)} results (total available: {total_count})"
@@ -419,7 +464,7 @@ Topic:
             abstracts = {}
 
             for article in root.findall(".//PubmedArticle"):
-                pmid_elem = article.find(".//PMID")
+                pmid_elem = article.find("./MedlineCitation/PMID")
                 pmid = pmid_elem.text if pmid_elem is not None else None
 
                 if pmid is None:
@@ -491,7 +536,7 @@ Topic:
             metadata = {}
 
             for article in root.findall(".//PubmedArticle"):
-                pmid_elem = article.find(".//PMID")
+                pmid_elem = article.find("./MedlineCitation/PMID")
                 pmid = pmid_elem.text if pmid_elem is not None else None
 
                 if pmid is None:
@@ -524,13 +569,25 @@ Topic:
                 if keywords:
                     article_metadata["keywords"] = keywords
 
-                # Extract affiliations
+                # Use this article's author list, retaining associations as supplied.
                 affiliations = []
-                for affiliation in article.findall(".//Affiliation"):
-                    if affiliation.text:
-                        affiliations.append(affiliation.text)
+                authors_by_affiliation = {}
+                for author in article.findall("./MedlineCitation/Article/AuthorList/Author"):
+                    name = author.findtext("CollectiveName") or " ".join(filter(None, (
+                        author.findtext("LastName"), author.findtext("Initials") or author.findtext("ForeName"))))
+                    for node in author.findall("AffiliationInfo/Affiliation"):
+                        affiliation = "".join(node.itertext()).strip()
+                        if affiliation:
+                            if affiliation not in affiliations:
+                                affiliations.append(affiliation)
+                            if name:
+                                group = authors_by_affiliation.setdefault(affiliation, [])
+                                if name not in group:
+                                    group.append(name)
                 if affiliations:
                     article_metadata["affiliations"] = affiliations
+                if authors_by_affiliation:
+                    article_metadata["authors_by_affiliation"] = authors_by_affiliation
 
                 # Extract grant information
                 grants = []
@@ -548,7 +605,7 @@ Topic:
                     article_metadata["grants"] = grants
 
                 # Check for free full text in PMC
-                pmc_elem = article.find(".//ArticleId[@IdType='pmc']")
+                pmc_elem = article.find("./PubmedData/ArticleIdList/ArticleId[@IdType='pmc']")
                 if pmc_elem is not None:
                     article_metadata["has_free_full_text"] = True
                     article_metadata["pmc_id"] = pmc_elem.text
@@ -706,7 +763,8 @@ Topic:
                 "dbfrom": "pubmed",
                 "db": "pmc",
                 "linkname": "pubmed_pmc",
-                "id": ",".join(pmid_list),
+                # Repeated id parameters request a separate linkset per PMID.
+                "id": pmid_list,
                 "retmode": "json",
             }
 
@@ -729,16 +787,16 @@ Topic:
             pmid_to_pmcid = {}
 
             for linkset in data.get("linksets", []):
-                pmid = linkset.get("ids", [None])[0]
-
-                if not pmid:
+                linked_from = linkset.get("ids") or []
+                if len(linked_from) != 1 or str(linked_from[0]) not in pmid_list:
                     continue
+                pmid = str(linked_from[0])
 
                 for link in linkset.get("linksetdbs", []):
                     if link.get("linkname") == "pubmed_pmc":
                         pmcids = link.get("links", [])
-                        if pmcids:
-                            pmid_to_pmcid[str(pmid)] = f"PMC{pmcids[0]}"
+                        if len(pmcids) == 1 and str(pmcids[0]).isdigit():
+                            pmid_to_pmcid[pmid] = f"PMC{pmcids[0]}"
 
             logger.info(
                 f"Found {len(pmid_to_pmcid)} PMC IDs for full-text access"
@@ -752,7 +810,7 @@ Topic:
             )
             return {}
 
-    def _get_pmc_full_text(self, pmcid: str) -> str:
+    def _get_pmc_full_text(self, pmcid: str, *, pmid=None, doi=None) -> str:
         """
         Get full text for a PMC article.
 
@@ -783,46 +841,9 @@ Topic:
             response = safe_get(self.fetch_url, params=params, **_search_proxy_kwargs())
             response.raise_for_status()
 
-            # Parse XML response
-            root = ET.fromstring(response.text)
-
-            # Extract full text
-            full_text = []
-
-            # Extract article title
-            title_elem = root.find(".//article-title")
-            if title_elem is not None and title_elem.text:
-                full_text.append(f"# {title_elem.text}")
-
-            # Extract abstract
-            abstract_paras = root.findall(".//abstract//p")
-            if abstract_paras:
-                full_text.append("\n## Abstract\n")
-                for p in abstract_paras:
-                    text = "".join(p.itertext())
-                    if text:
-                        full_text.append(text)
-
-            # Extract body content
-            body = root.find(".//body")
-            if body is not None:
-                for section in body.findall(".//sec"):
-                    # Get section title
-                    title = section.find(".//title")
-                    if title is not None and title.text:
-                        full_text.append(f"\n## {title.text}\n")
-
-                    # Get paragraphs
-                    for p in section.findall(".//p"):
-                        text = "".join(p.itertext())
-                        if text:
-                            full_text.append(text)
-
-            result_text = "\n\n".join(full_text)
-            logger.debug(
-                f"Successfully extracted {len(result_text)} chars of PMC full text with {len(full_text)} sections"
-            )
-            return result_text
+            from research_verify.pmc_identity import article_text
+            return article_text(response.text, {"pmcid": pmcid, "doi": doi},
+                                pmid, require_body=True) or ""
 
         except Exception as e:
             safe_msg = self._scrub_error(e)
@@ -844,6 +865,7 @@ Topic:
         logger.info(f"Getting PubMed previews for query: {query}")
 
         # Optimize the query for PubMed if LLM is available
+        self.pubmed_query_feedback = ""
         optimized_query = self._optimize_query_for_pubmed(query)
 
         # Perform adaptive search
@@ -991,6 +1013,7 @@ Topic:
                 "issn": summary.get("issn") or summary.get("essn") or None,
                 "eissn": summary.get("essn") or None,
                 "pubdate": summary.get("pubdate", ""),
+                "epubdate": summary.get("epubdate", ""),
                 "doi": summary.get("doi", ""),
                 "source": "PubMed",
                 "_pmid": summary["id"],  # Store PMID for later use
@@ -1048,7 +1071,11 @@ Topic:
         # Find PMC IDs for full-text retrieval (if enabled and not in snippet-only mode)
         pmid_to_pmcid = {}
         if self.get_full_text and pmids:
-            pmid_to_pmcid = self._find_pmc_ids(pmids)
+            pmid_to_pmcid = {pmid: meta["pmc_id"] for pmid, meta in detailed_metadata.items()
+                             if meta.get("pmc_id")}
+            missing = [pmid for pmid in pmids if pmid not in pmid_to_pmcid]
+            if missing:
+                pmid_to_pmcid.update(self._find_pmc_ids(missing))
 
         # Add content to results
         results: List[Dict[str, Any]] = []
@@ -1121,6 +1148,8 @@ Topic:
                 # Add affiliations
                 if "affiliations" in metadata:
                     result["affiliations"] = metadata["affiliations"]
+                if metadata.get("authors_by_affiliation"):
+                    result["authors_by_affiliation"] = metadata["authors_by_affiliation"]
 
                 # Add funding/grant information
                 if "grants" in metadata:
@@ -1180,11 +1209,11 @@ Topic:
                         f"Title: {title}\n\nAbstract: {abstract_text}"
                     )
 
-                # Use abstract as content if no full text
-                if pmid not in pmid_to_pmcid:
-                    result["full_content"] = enriched_content
-                    result["content"] = enriched_content
-                    result["content_type"] = "abstract"
+                # Start with the acquired abstract even when a full-text link
+                # exists. The body may be unavailable or exceed this call's limit.
+                result["full_content"] = enriched_content
+                result["content"] = enriched_content
+                result["content_type"] = "abstract"
 
             # Add full text for a limited number of top articles
             if (
@@ -1197,7 +1226,7 @@ Topic:
             ):
                 # Get full text content
                 pmcid = pmid_to_pmcid[pmid]
-                full_text = self._get_pmc_full_text(pmcid)
+                full_text = self._get_pmc_full_text(pmcid, pmid=pmid, doi=result.get("doi"))
 
                 if full_text:
                     enriched_full_text = self._create_enriched_content(
@@ -1207,14 +1236,6 @@ Topic:
                     result["content"] = enriched_full_text
                     result["content_type"] = "full_text"
                     result["pmcid"] = pmcid
-                elif pmid in abstracts:
-                    # Fall back to abstract if full text retrieval fails
-                    enriched_content = self._create_enriched_content(
-                        result, abstracts[pmid]
-                    )
-                    result["full_content"] = enriched_content
-                    result["content"] = enriched_content
-                    result["content_type"] = "abstract"
 
             # Remove temporary fields
             if "_pmid" in result:

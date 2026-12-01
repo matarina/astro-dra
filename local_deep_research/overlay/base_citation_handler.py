@@ -2,6 +2,7 @@
 Base class for all citation handlers.
 """
 
+import os
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -21,6 +22,7 @@ class BaseCitationHandler(ABC):
 
     def __init__(self, llm, settings_snapshot=None):
         self.llm = llm
+        self._revision_llm = None
         self.settings_snapshot = settings_snapshot or {}
         self._fact_checking_logged = False
         self.stream_callback: Optional[Callable[[str], None]] = None
@@ -128,10 +130,38 @@ class BaseCitationHandler(ABC):
         if stage == "writer":
             self._writer_incomplete = False
         try:
-            response = self.llm.invoke(prompt)
+            model = self.llm
+            if stage in {"writer_revision", "writer_revision_batch"}:
+                url = os.getenv("DRA_REVISION_BASE_URL")
+                name = os.getenv("DRA_REVISION_MODEL")
+                if url or name or stage == "writer_revision_batch":
+                    if not (url and name):
+                        raise ValueError("Configure both DRA_REVISION_BASE_URL and DRA_REVISION_MODEL")
+                    if self._revision_llm is None:
+                        from langchain_openai import ChatOpenAI
+                        self._revision_llm = ChatOpenAI(
+                            base_url=url, model=name, temperature=0, timeout=120, max_retries=0,
+                            api_key=os.getenv("DRA_REVISION_API_KEY") or "local",
+                        )
+                    model = self._revision_llm
+                    if stage == "writer_revision_batch":
+                        options = {"timeout": 300, "max_tokens": 6144}
+                        if os.getenv("DRA_REVISION_THINKING_TOKENS"):
+                            options["extra_body"] = {"thinking_budget_tokens": int(os.environ["DRA_REVISION_THINKING_TOKENS"])}
+                        model = model.bind(**options)
+            try:
+                response = model.invoke(prompt)
+            except Exception as exc:
+                import httpx
+                cause = exc.__cause__ or exc
+                if stage != "writer_revision_batch" or not isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    raise
+                if trace:
+                    trace.record("writer_revision_batch_connect_retry", {"cause": type(cause).__name__})
+                response = model.invoke(prompt)
             text = get_llm_response_text(response)
             record_model_response(trace, stage, response, text)
-            if ((stage == "native_check" or stage.startswith(("task_coverage", "repair_validation")))
+            if ((stage in {"native_check", "writer_revision", "writer_revision_batch"} or stage.startswith(("task_coverage", "repair_validation")))
                     and self._response_stopped_at_length(response)):
                 from research_verify.generation import ModelOutputTruncated
                 raise ModelOutputTruncated(stage)
@@ -304,6 +334,8 @@ class BaseCitationHandler(ABC):
         if isinstance(search_results, str):
             return documents
 
+        from research_verify.article_access import has_article_body
+        from research_verify.pmc_identity import sectioned_passages
         from research_verify.source_relations import associated_notices
         from research_verify.evidence_cards import additional_source_metadata
         for i, result in enumerate(search_results):
@@ -319,6 +351,8 @@ class BaseCitationHandler(ABC):
                     result["index"] = str(i + nr_of_links + 1)
 
                 content, evidence_type = source_material(result)
+                browser_access = result.get("_fulltext_access") or {}
+                access_status = browser_access.get("status") if browser_access and not has_article_body(result) else None
                 from research_verify.source_identity import classify_source
                 provenance = classify_source(result)
                 # Use the index from the result if it exists, otherwise calculate it
@@ -331,6 +365,8 @@ class BaseCitationHandler(ABC):
                             "title": result.get("title", f"Source {i + 1}"),
                             "_search_query": result.get("_search_query"),
                             "_screened_task": result.get("_screened_task"),
+                            "_focused_reread": result.get("_focused_reread"),
+                            "relevance_filter_status": result.get("relevance_filter_status"),
                             "index": doc_index,
                             "evidence_type": evidence_type,
                             "abstract": result.get("abstract"),
@@ -351,8 +387,10 @@ class BaseCitationHandler(ABC):
                             "passes_threshold": result.get("passes_threshold"),
                             "_jcr_check": result.get("_jcr_check"),
                             "_jcr_checks": result.get("_jcr_checks"),
-                            "_evidence_passages": result.get("_evidence_passages"),
+                            "_evidence_passages": sectioned_passages(result),
                             "_body_acquisition": result.get("_body_acquisition"),
+                            "_fulltext_access": access_status,
+                            "_body_version": result.get("_body_version"),
                             "jcr_provenance": result.get("jcr_provenance"),
                             "additional_source_metadata": additional_source_metadata(result),
                             "related_notices": notices.get(str(doc_index), []),

@@ -43,7 +43,7 @@ _RECORD_FIELDS = set("""
     content_type evidence_type source_kind document_type publication_status identity_status
     canonical_url formal_citation_allowed publication_status_reason publication_state
     peer_review_status relevance_status evidence_scope temporal_validity contradiction_status
-    authority_status version_resolution publication_versions related_articles related_notices
+    authority_status version_resolution publication_versions related_articles related_notices record_provenance
     identity_provenance peer_review_status_provenance relevance_filter_status
     impact_factor impact_factor_value journal_impact_factor jif metric_year passes_threshold
     jcr_provenance jcr_check_status impact_factor_provenance jif_provenance

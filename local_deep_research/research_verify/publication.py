@@ -9,9 +9,16 @@ from .citation_qc import CitationQc
 from .claims import CITE_RE, extract_report_claims, extract_legacy_report_claims
 from .config import VerifyConfig, get_config
 from .models import ClaimCheck
+from .publisher_identity import source_piis
 from .evidence import paper_identity, source_artifacts
 from .revision import RevisionResult
-from .citation_display import cited_indices, legacy_cited_indices, render_report, render_report_current, format_sources
+from .citation_display import (
+    cited_indices,
+    format_sources as format_sources,
+    legacy_cited_indices,
+    render_report,
+    render_report_current,
+)
 from .synthesis_trace import start_trace, source_snapshot, text_digest
 from .evidence_grounding import EvidenceGroundingV1, build_evidence_grounding
 
@@ -78,9 +85,10 @@ class SourceCollector:
             copied = {**source, "index": index}
             existing = self.sources.get(index)
             if existing is not None:
-                a = {(x.paper_id, x.artifact_id) for x in source_artifacts(existing) if x}
-                b = {(x.paper_id, x.artifact_id) for x in source_artifacts(copied) if x}
-                if paper_identity(existing) != paper_identity(copied) or a != b:
+                a = {(x.paper_id, x.artifact_id) for x in source_artifacts(dict(existing)) if x}
+                b = {(x.paper_id, x.artifact_id) for x in source_artifacts(dict(copied)) if x}
+                if (existing.get("_publication_identity_group") != copied.get("_publication_identity_group")
+                        or paper_identity(existing) != paper_identity(copied) or a != b):
                     self.ambiguous.add(index)
             else:
                 self.sources[index] = copied
@@ -164,8 +172,8 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
                     research_spec=None, writer_context=None, pending_findings=None,
                     proposed_changes=None) -> Publication:
     """Number/link citations and optionally audit; no semantic rewriting or QC gate."""
-    from .source_identity import classify_source, reconcile_identities
-    collector = SourceCollector(reconcile_identities(sources))
+    from .source_identity import reconcile_identities
+    collector = SourceCollector(reconcile_identities(sources, publisher_ids=lambda s: source_piis(s, s["identity_provenance"])))
     selected, warnings, identities = [], [], {}
     modern = _schema_version in {"2.2", "2.3"}
     order = cited_indices(draft, expand_ranges=_schema_version == "2.3") if modern else legacy_cited_indices(draft)
@@ -177,15 +185,16 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
             warnings.append(f"unresolved_citation:{index}")
             continue
         identity = paper_identity(source) or f"unresolved:{index}"
-        if identity in identities:
-            identities[identity].original_indices.append(index)
+        group = source["_publication_identity_group"]
+        if group in identities:
+            identities[group].original_indices.append(index)
             continue
         # Preserve unresolved labels without ever assigning them a known URL.
         while next_index in missing:
             next_index += 1
-        artifacts = source_artifacts(source)
+        artifacts = source_artifacts(dict(source))
         artifact = next((item for item in artifacts if item is not None), None)
-        provenance = classify_source(source)
+        provenance = source
         published = PublishedSource(
             index=next_index, original_indices=[index], paper_id=identity,
             artifact_id=artifact.artifact_id if artifact else "",
@@ -206,7 +215,7 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
             contradiction_status=str(provenance.get("contradiction_status") or "unknown"),
         )
         selected.append(published)
-        identities[identity] = published
+        identities[group] = published
         next_index += 1
     checks, audit_status = [], "disabled"
     try:

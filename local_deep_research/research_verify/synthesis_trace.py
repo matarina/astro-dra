@@ -20,7 +20,7 @@ _research_id = ContextVar("synthesis_trace_research_id", default=None)
 _SENSITIVE = re.compile(r"api[_-]?key|password|secret|authorization|credential|access[_-]?token", re.I)
 _SOURCE_FIELDS = ("index", "title", "link", "url", "doi", "pmid", "pmcid", "journal",
                   "issn", "eissn", "essn",
-                  "journal_ref", "pubdate", "publication_date", "year", "authors",
+                  "journal_ref", "pubdate", "publication_date", "year", "authors", "authors_by_affiliation", "publisher_byline",
                   "language", "languages", "lang", "platform", "technology",
                   "population", "sample_size", "groups", "outcome",
                   "impact_factor", "impact_factor_value", "journal_impact_factor", "jif",
@@ -29,10 +29,10 @@ _SOURCE_FIELDS = ("index", "title", "link", "url", "doi", "pmid", "pmcid", "jour
                   "metric_year", "passes_threshold",
                   "abstract", "snippet", "content", "body", "full_content",
                   "fetched_content", "content_type", "evidence_type", "engine", "source_engine",
-                  "related_articles", "publication_types", "publication_versions",
+                  "record_provenance", "preprint_server", "related_articles", "publication_types", "publication_versions",
                   "version_resolution", "authority_status", "_evidence_passages",
-                  "_body_acquisition", "_body_url", "_body_pmcid", "_body_attempts",
-                  "relevance_filter_status")
+                  "_body_sections", "_body_references", "_body_acquisition", "_body_url", "_body_version", "_body_pmcid", "_body_attempts",
+                  "_fulltext_access", "relevance_filter_status")
 
 
 def text_digest(text):
@@ -48,6 +48,11 @@ def source_snapshot(sources):
         if not isinstance(source, dict):
             continue
         record = {key: source[key] for key in _SOURCE_FIELDS if key in source}
+        verification = source.get("_verify")
+        if isinstance(verification, dict):
+            record["_verify"] = {key: verification[key] for key in
+                                 ("pmid", "pmcid", "doi", "verified", "record_provenance", "lookup_status")
+                                 if key in verification}
         extra = additional_source_metadata(source)
         if extra:
             record["additional_source_metadata"] = extra
