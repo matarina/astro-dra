@@ -202,6 +202,29 @@ def test_compaction_keeps_an_already_read_source_when_its_formatted_block_overfl
     assert len(material) <= 8900
 
 
+def test_compact_review_keeps_online_and_record_dates_for_the_same_source():
+    from research_verify.evidence_flow import _review_material
+
+    text = ("Field measurements compare the two sites. " * 90 + "\n\n") * 6
+    documents = [
+        SimpleNamespace(page_content=text, metadata={
+            "index": index, "title": f"Study {index}", "abstract": text,
+            "publication_date": "2025 Jan 1",
+            "additional_source_metadata": {"affiliations": "A" * 8000, **extra},
+        })
+        for index, extra in ((1, {"epubdate": "2024 Dec 13"}), (2, {}))
+    ]
+    claims = {0: {"text": "Comparison [1][2].", "source_ids": [1, 2]}}
+    material, _ = _review_material(documents, "Compare observations", claims, {1, 2}, 8000)
+
+    assert len(material) <= 8000 and set(material.views) == {1, 2}
+    for view in material.views.values():
+        assert "Date: 2025 Jan 1\n" in view["metadata"]
+        assert "Additional source metadata omitted" in view["metadata"]
+    assert "Online publication date: 2024 Dec 13\n" in material.views[1]["metadata"]
+    assert "Online publication date:" not in material.views[2]["metadata"]
+
+
 def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):
     from datetime import UTC, datetime
 

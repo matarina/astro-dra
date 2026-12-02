@@ -13,6 +13,7 @@ from itertools import zip_longest
 from typing import Any
 from loguru import logger
 
+from .textutil import publication_date_bounds
 
 
 INCOMPLETE_SYNTHESIS_MESSAGE = "Report synthesis was incomplete. Any available draft is shown below."
@@ -431,6 +432,10 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
             for label, key in field_labels if meta.get(key) not in (None, "", [], {})
         )
         extra_metadata = dict(meta.get("additional_source_metadata") or {})
+        online_date = extra_metadata.get("epubdate")
+        if online_date and publication_date_bounds({"pubdate": online_date}):
+            identity += f"Online publication date: {str(online_date).strip()}\n"
+            extra_metadata.pop("epubdate")
         # These values already have dedicated bibliographic lines below/above.
         # Drop only exact repetitions; differing supplied values remain visible.
         for original_key, displayed_key in (("pubdate", "publication_date"),
