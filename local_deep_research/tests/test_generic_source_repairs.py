@@ -236,6 +236,39 @@ def test_pubmed_summary_title_survives_unavailable_full_text(monkeypatch, matchi
     assert metadata["record_provenance"] is None
 
 
+def test_missing_publisher_text_uses_only_a_complete_doi_bound_index_abstract(monkeypatch):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+    doi = "10.1000/field-study"
+    other_doi = "10.1000/other-study"
+    payload = {"doi": f"https://doi.org/{doi}", "abstract_inverted_index": {
+        "temperature": [2], "measured": [1], "We": [0],
+    }}
+    client = EvidenceFetcher(get=lambda: None, allow_browser=False)
+    monkeypatch.setattr(client, "_resolve_archive_ids", lambda *_: (None, ""))
+
+    def read(url, **kwargs):
+        if url.startswith("https://api.openalex.org/works/"):
+            assert "abstract_inverted_index" in kwargs["params"]["select"]
+            return json.dumps(payload)
+        raise TimeoutError("Publisher unavailable")
+
+    monkeypatch.setattr(client, "read", read)
+    monkeypatch.setattr(client, "read_bytes", read)
+    assert client.source_article({"doi": doi}) is None
+    assert client.archive_abstract == {
+        "text": "We measured temperature",
+        "url": f"https://api.openalex.org/works/https://doi.org/{doi}",
+    }
+    assert client.source_article({"doi": other_doi}) is None
+    assert client.archive_abstract is None
+
+    payload["abstract_inverted_index"]["temperature"] = [1]
+    assert client.source_article({"doi": doi}) is None
+    assert client.archive_abstract is None
+
+
 def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
     from research_verify.pmc_identity import article_text
 

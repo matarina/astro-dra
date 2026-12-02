@@ -468,6 +468,7 @@ class EvidenceFetcher:
 
         self.publisher_byline = None
         self.archive_abstract = None
+        self._openalex_abstract = None
         self.resolved_record = None
         self.pubmed_summary = None
         self.open_article_urls = []
@@ -930,6 +931,12 @@ class EvidenceFetcher:
                 }
                 self.events.append({"provider": "pubmed", "status": "abstract_retrieved",
                                     "pmid": known["pmid"]})
+        # Prefer the archive and publisher paths before falling back to the DOI index.
+        if (not self.archive_abstract and self._openalex_abstract
+                and not (record or {}).get("abstractText") and not source.get("abstract")
+                and identity_provenance(source)["status"] != "conflict"):
+            self.archive_abstract = self._openalex_abstract
+            self.events.append({"provider": "openalex", "status": "abstract_retrieved", "doi": doi})
         return preview_result
 
     def supplements(self, pmcid):

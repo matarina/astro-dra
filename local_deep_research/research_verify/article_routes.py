@@ -82,7 +82,7 @@ def open_locations(client, doi):
         (
             "openalex",
             "https://api.openalex.org/works/https://doi.org/" + key,
-            {"select": "doi,locations"},
+            {"select": "doi,locations,abstract_inverted_index"},
         )
     ]
     if email:
@@ -97,6 +97,22 @@ def open_locations(client, doi):
                 or identity_fields({"doi": data.get("doi")}).get("doi") != doi
             ):
                 continue
+            index = data.get("abstract_inverted_index") if provider == "openalex" else None
+            if isinstance(index, dict) and index and all(
+                isinstance(positions, list)
+                and all(type(position) is int for position in positions)
+                for positions in index.values()
+            ):
+                words = sorted(
+                    (position, word)
+                    for word, positions in index.items()
+                    for position in positions
+                )
+                if words and all(position == expected for expected, (position, _) in enumerate(words)):
+                    client._openalex_abstract = {
+                        "text": " ".join(word for _, word in words),
+                        "url": endpoint,
+                    }
             for row in (
                 data.get("oa_locations" if provider == "unpaywall" else "locations")
                 or []
