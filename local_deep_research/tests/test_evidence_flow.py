@@ -46,6 +46,8 @@ def test_second_confirmation_can_reject_a_reviewers_unsupported_correction():
             if self.calls==2:return SimpleNamespace(content=json.dumps({'issues':[{'statement':'Accurate statement [7].',
                 'source_id':7,'status':'contradiction','evidence_quote':'The source describes accurate measurement.',
                 'replacement':'An unsupported correction [7].'}]}))
+            if self.calls==3:return SimpleNamespace(content='{"action":"rewrite","replacement":"An unsupported correction {E1}."}')
+            assert 'Independently validate' in prompt
             return SimpleNamespace(content='{"decisions":[]}')
     writer=handler(Model());writer.settings_snapshot={'general.enable_fact_checking':True}
     result=writer.analyze_followup('Question',[{'index':7,'abstract':'The source describes accurate measurement.'}],'Draft [7].',0)
@@ -73,13 +75,14 @@ def test_final_check_reads_the_actual_writer_text_and_repairs_only_quoted_issue(
         def invoke(self,prompt):
             self.prompts.append(prompt)
             if len(self.prompts)==1:return SimpleNamespace(content='Study analyzed tissue B [7].')
-            if len(self.prompts)==3:return SimpleNamespace(content='{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}')
+            if len(self.prompts)==3:return SimpleNamespace(content='{"action":"rewrite","replacement":"Study analyzed tissue A {E1}."}')
+            if len(self.prompts)==4:return SimpleNamespace(content='{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}')
             return SimpleNamespace(content='{"issues":[{"statement":"Study analyzed tissue B [7].","source_id":7,"evidence_quote":"Study analyzed tissue A.","replacement":"Study analyzed tissue A [7].","status":"contradiction"}]}')
     model=Model();writer=handler(model);writer.settings_snapshot={'general.enable_fact_checking':True}
     result=writer.analyze_followup('Question',[{'index':7,'abstract':'Study analyzed tissue A.'}],'Unverified draft [7].',0)
     assert result['content']=='Study analyzed tissue A [7].'
     assert 'Study analyzed tissue B [7].' in model.prompts[1]
-    assert len(model.prompts)==3
+    assert len(model.prompts)==4
 
 
 @pytest.mark.parametrize('bad', ['fabricated_quote','unknown_source','new_citation','empty_replacement','uncertain','invalid_statement','boolean_id'])
@@ -571,14 +574,14 @@ def test_fetch_budget_cannot_make_unbounded_requests_or_read_unbounded_body(tmp_
     assert len(calls)==1 and calls[0]['timeout'][1]<=5
 
 
-def test_stream_callback_receives_only_the_final_repaired_text():
+def test_stream_callback_receives_only_the_final_repaired_text(native_review_only):
     class Model:
         calls=0
         def invoke(self,_):
             self.calls+=1
             return SimpleNamespace(content=['Wrong object [7].',json.dumps({'issues':[{'statement':'Wrong object [7].',
                 'source_id':7,'status':'contradiction','evidence_quote':'The measured object was object A.',
-                'replacement':'Object A was measured [7].'}]}),'{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}'][self.calls-1])
+                'replacement':'Object A was measured [7].'}]}),'{"action":"rewrite","replacement":"Object A was measured {E1}."}','{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}'][self.calls-1])
         def stream(self,_):raise AssertionError('Pre-review stream must be buffered')
     writer=handler(Model());writer.settings_snapshot={'general.enable_fact_checking':True}
     seen=[];writer.stream_callback=seen.append
@@ -602,9 +605,10 @@ def test_insufficient_evidence_can_be_supplemented_once_then_rechecked(native_re
                 return SimpleNamespace(content=json.dumps({'issues':[{'statement':'Used system P [7].','source_id':7,
                     'status':'contradiction','evidence_quote':'Detailed methods used measurement system Q for all samples.',
                     'replacement':'Used system Q [7].'}]}))
+            if self.calls==4:return SimpleNamespace(content='{"action":"rewrite","replacement":"Used system Q {E1}."}')
             return SimpleNamespace(content='{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}')
     writer=handler(Model());writer.evidence_fetcher=Fetch();writer.settings_snapshot={'general.enable_fact_checking':True}
     sources=[{'index':7,'abstract':'We studied the distribution of measurements.'}]
     result=writer.analyze_followup('Question',sources,'Draft [7].',0)
-    assert result['content']=='Used system Q [7].' and writer.llm.calls==4
+    assert result['content']=='Used system Q [7].' and writer.llm.calls==5
     assert 'fetched_content' in sources[0]

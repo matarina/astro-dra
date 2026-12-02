@@ -1,5 +1,6 @@
 """Evidence reaches the writer intact; IDs survive reuse and display changes."""
 import ast
+import os
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,19 +43,16 @@ def collector():
     from research_verify.source_collection import SourceCollectionMixin
     ns = {**vars(typing), "re": re, "threading": threading, "urlparse": urlparse,
           "logger": logger, "DEFAULT_MAX_UNIQUE_SOURCES": 80, "PREPRINT_HOSTS": set(),
-          "canonical_url_key": lambda value: value.rstrip("/")}
+          "canonical_url_key": lambda value: value.rstrip("/"),
+          "SourceCollectionMixin": SourceCollectionMixin}
     definitions("langgraph_agent_strategy.py", {"SearchResultsCollector"}, ns)
-    # install_overlays adds this mixin to the runtime collector. Exercise that
-    # same composition rather than an uninstalled raw AST class.
-    class InstalledCollector(SourceCollectionMixin, ns["SearchResultsCollector"]):
-        pass
-    return InstalledCollector()
+    return ns["SearchResultsCollector"]()
 
 
 def handler(model):
     from research_verify.generation import IncompleteSynthesisError
 
-    ns = {**vars(typing), "ABC": ABC, "abstractmethod": abstractmethod,
+    ns = {**vars(typing), "os": os, "ABC": ABC, "abstractmethod": abstractmethod,
           "Document": SimpleNamespace, "logger": logger,
           "ResearchTerminatedException": type("ResearchTerminatedException", (Exception,), {}),
           "IncompleteSynthesisError": IncompleteSynthesisError,
