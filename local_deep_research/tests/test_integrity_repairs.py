@@ -1,5 +1,6 @@
 """Offline adapter and draft contracts; no report-quality success claim."""
 import ast
+import json
 import os
 from pathlib import Path
 import re
@@ -9,12 +10,68 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from research_verify.generation import prepare_draft_for_writing
+from research_verify.evidence_flow import confirm_repairs
+from research_verify.generation import format_source_documents, prepare_draft_for_writing
 from research_verify.retrieval import xml_text
+from research_verify.synthesis_trace import DISABLED
 from research_verify.task_plan import DatabaseSearch
 
 
 ROOT = Path(__file__).parents[1]
+
+
+@pytest.mark.parametrize("followup_setting, needs_evidence, expected_applied", [
+    (None, [0], []),
+    ("citation.confirmation_evidence_followup", [0], []),
+    ("citation.confirmation_attribute_evidence_followup", [0], []),
+    (None, [], [0]),
+    (None, [0], [1]),
+])
+def test_repair_confirmations_defer_only_edits_that_need_evidence(
+    followup_setting, needs_evidence, expected_applied,
+):
+    pairs = [
+        ("The survey counted 82 trees [7].", "The survey counted 28 trees [7]."),
+        ("The survey covered 19 parks [7].", "The survey covered 12 parks [7]."),
+    ]
+    if expected_applied != [1]:
+        pairs = pairs[:1]
+    quotes = [replacement.replace(" [7]", "") for _, replacement in pairs]
+    material = format_source_documents([SimpleNamespace(
+        page_content=" ".join(quotes),
+        metadata={"index": 7, "title": "Tree survey", "source": "https://example.org/survey"},
+    )])
+    issues = [
+        {"statement": original, "replacement": replacement, "status": "contradiction",
+         "source_id": 7, "evidence_quote": quote}
+        for (original, replacement), quote in zip(pairs, quotes)
+    ]
+    reply = json.dumps({
+        "decisions": [
+            {"candidate_index": i, "original_supported": False,
+             "replacement_supported": True, "same_analysis": True}
+            for i in range(len(issues))
+        ],
+        "needs_evidence": needs_evidence,
+    })
+    handler = SimpleNamespace(
+        _invoke_text=lambda *args, **kwargs: reply,
+        get_setting=lambda key, default: key == followup_setting or default,
+    )
+    answer = "\n\n".join(original for original, _ in pairs)
+
+    revised, applied, pending = confirm_repairs(handler, answer, issues, material, "Question", DISABLED)
+
+    assert revised == "\n\n".join(
+        replacement if i in expected_applied else original
+        for i, (original, replacement) in enumerate(pairs)
+    )
+    assert [edit["statement"] for edit in applied] == [pairs[i][0] for i in expected_applied]
+    assert [finding["status"] for finding in pending] == ["insufficient_evidence"] * len(needs_evidence)
+    for finding in pending:
+        assert finding.get("request") == (
+            {"kind": "article", "query": finding["statement"]} if followup_setting else None
+        )
 
 
 def adapter_methods(*names, response=None):

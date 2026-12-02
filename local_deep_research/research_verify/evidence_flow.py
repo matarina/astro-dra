@@ -887,6 +887,8 @@ Candidates:
             max_chars=int(get_setting('citation.confirmation_prompt_chars', 60_000)))
         trace.record('repair_confirmation_context', context_receipt)
     trace.record('repair_validation_request',{'prompt':prompt})
+    followup_enabled = (get_setting('citation.confirmation_evidence_followup', False)
+                        or get_setting('citation.confirmation_attribute_evidence_followup', False))
     try:
         reply = (invoke or handler._invoke_text)(prompt,trace=trace,stage='repair_validation')
         obj = _parse_repair_confirmation(reply)
@@ -951,16 +953,14 @@ Candidates:
                     attribute_requests.setdefault(index,set()).update(
                         {source_id} if source_id in context_ids else context_ids)
             needs.update(attribute_requests)
-        if (get_setting('citation.confirmation_evidence_followup', False)
-                or get_setting('citation.confirmation_attribute_evidence_followup', False)):
-            # A requested source investigation must precede this response's
-            # provisional approval. Existing review_answer supplement/recheck
-            # budgets handle it; this never judges source truth or publication.
+        if followup_enabled:
             trace.record('repair_validation_evidence_followup', {
                 'requested_indices': sorted(needs),
                 'provisional_approval_indices': sorted(approved & needs),
                 'attribute_source_requests': {i:sorted(ids) for i,ids in attribute_requests.items()}})
-            approved.difference_update(needs)
+        # A request for more evidence defers provisional approval even when
+        # automatic follow-up is disabled.
+        approved.difference_update(needs)
     except Exception as exc:
         trace.record('repair_validation_invalid',{'error_type':type(exc).__name__})
         approved = set()
@@ -970,7 +970,9 @@ Candidates:
     for i,issue in enumerate(eligible):
         if i in approved:continue
         if i in needs:
-            request=issue.get('request') or {'kind':'article','query':issue['statement']}
+            request=issue.get('request')
+            if followup_enabled and not request:
+                request={'kind':'article','query':issue['statement']}
             if i in attribute_requests:
                 request={'kind':'article','query':issue['statement'],
                          'source_ids':sorted(attribute_requests[i])}
