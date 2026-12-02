@@ -9,6 +9,26 @@ from research_verify.synthesis_trace import source_snapshot
 from test_generation_grounding import Capture, collector, handler
 
 
+def test_indexed_abstract_type_reaches_writer_and_bibliography():
+    from research_verify.publication import publish_report
+
+    sources = []
+    for index, indexed_type in enumerate(("Abstract", "Journal Article"), 1):
+        title = f"Field measurements {index}"
+        pmid = str(100 + index)
+        sources.append({"index": index, "title": title, "pmid": pmid,
+                        "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                        "abstract": "Field measurements were collected.", "content_type": "abstract",
+                        "record_provenance": make_record_provenance("pubmed", {
+                            "uid": pmid, "title": title, "pubtype": [indexed_type],
+                        })})
+    material = format_source_documents(handler(None)._create_documents(sources), "Find field measurements")
+    assert "Document type: abstract\n" in material.views[1]["block"]
+    assert "Document type: journal_article\n" in material.views[2]["block"]
+    report = publish_report("Two records report field measurements [1][2].", sources)
+    assert [ref.document_type for ref in report.sources] == ["abstract", "journal_article"]
+
+
 def test_pubmed_compiles_explicit_identifiers_without_reinterpreting_numbers():
     concepts = [["foreshore erosion", "2024"],
                 ["PMID 38114474", "https://pubmed.ncbi.nlm.nih.gov/39674147/"]]

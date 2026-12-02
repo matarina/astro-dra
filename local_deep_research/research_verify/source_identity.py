@@ -230,6 +230,8 @@ def document_type(source: dict) -> str:
         return "correction_or_erratum"
     if proof.get("record_state") == "preprint" or types & _PREPRINT_TYPES:
         return "preprint"
+    if types == {"abstract"}:
+        return "abstract"
     if types & {"research-article", "original article", "clinical trial"}:
         return "research_article"
     if types & {"journal article", "journal-article"}:
