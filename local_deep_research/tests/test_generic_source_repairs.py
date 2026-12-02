@@ -16,6 +16,43 @@ from test_synthesis_trace import read_stages
 from research_verify.generation import format_source_documents
 
 
+@pytest.mark.parametrize("original_title", [None, "An unrelated paper"])
+def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_title):
+    from research_verify import article_access
+    from research_verify.registration_access import RegistrationAccess
+    from research_verify.source_identity import identity_provenance
+
+    doi = "10.1000/field-study"
+    title = "A field study of summer temperatures"
+
+    def read(client, source):
+        client.resolved_record = {
+            "source": "MED", "id": "123", "pmid": "123", "doi": doi, "title": title,
+        }
+        client.archive_abstract = None
+        return {"body": "Measured summer temperatures.", "status": "retrieved_full_text",
+                "url": f"https://doi.org/{doi}"}
+
+    monkeypatch.setattr(article_access.EvidenceFetcher, "source_article", read)
+    c = collector()
+    model = SimpleNamespace(invoke=lambda _: '{"selected_source_ids":[1]}')
+    access = c.registration_access = RegistrationAccess(c, model, {}, "What was measured?")
+    try:
+        index = c.find_or_add_result({"link": f"https://doi.org/{doi}", "title": original_title})
+        access.wait_for(index)
+        source = c.find_by_index(index)
+    finally:
+        access.finish()
+
+    assert index == 1 and source["fetched_content"] == "Measured summer temperatures."
+    if original_title is None:
+        assert source["title"] == title
+        assert identity_provenance(source)["status"] == "confirmed"
+    else:
+        assert source["title"] == original_title
+        assert "record_provenance" not in source
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text

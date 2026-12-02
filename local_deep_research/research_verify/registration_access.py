@@ -88,6 +88,13 @@ class RegistrationAccess:
                         if (acquired_ids and identity_provenance(source)["status"] != "conflict"
                                 and all(current_ids[key] == acquired_ids[key] for key in shared)):
                             additions = {key: value for key, value in acquired_ids.items() if not source.get(key)}
+                            if result.get("record_provenance") and not source.get("record_provenance"):
+                                metadata = {
+                                    "title": source.get("title") or result.get("title"),
+                                    "record_provenance": result["record_provenance"],
+                                }
+                                if identity_provenance({**source, **additions, **metadata})["status"] == "confirmed":
+                                    additions.update(metadata)
                             if additions:
                                 source.update(additions)
                                 source.update(with_identity(source))

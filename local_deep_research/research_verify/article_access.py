@@ -259,16 +259,22 @@ def prepare_article_access(sources, settings, trace):
         known = identity_fields(source)
         shared = known.keys() & resolved.keys()
         pii_checked = any(event.get("status") == "pii_matched" for event in client.events)
+        index_record = from_epmc(client.resolved_record) if client.resolved_record else None
         if (resolved and (shared or pii_checked) and identity_provenance(source)["status"] != "conflict"
                 and all(known[key] == resolved[key] for key in shared)):
             source.update({key: value for key, value in resolved.items() if not source.get(key)})
+            if index_record and not source.get("record_provenance"):
+                metadata = {
+                    "title": source.get("title") or index_record["title"],
+                    "record_provenance": index_record["record_provenance"],
+                }
+                if identity_provenance({**source, **metadata})["status"] == "confirmed":
+                    source.update(metadata)
         if not _has_abstract(source):
             if abstract := client.archive_abstract:
                 source.update(abstract=abstract["text"], _abstract_url=abstract["url"])
-            elif client.resolved_record:
-                index_record = from_epmc(client.resolved_record)
-                if index_record["abstract"]:
-                    source.update(abstract=index_record["abstract"], _abstract_url=index_record["link"])
+            elif index_record and index_record["abstract"]:
+                source.update(abstract=index_record["abstract"], _abstract_url=index_record["link"])
         if article and article.get("body") and article["status"] in _BODY_STATES:
             _store_body(source, article)
             status, attempts = "body_retrieved", []
