@@ -41,6 +41,16 @@ def test_pubmed_compiles_explicit_identifiers_without_reinterpreting_numbers():
     assert compile_search("pubmed", native, concepts, {}, True) == native
 
 
+def test_pubmed_compiles_standalone_publication_links_as_exact_searches():
+    url = "https://pubmed.ncbi.nlm.nih.gov/38114474/"
+    plan = {"publication_years": {"start": 2023, "end": 2024},
+            "publication_languages": {"codes": ["eng"]}}
+    assert compile_search("pubmed", url, None, plan) == "38114474[pmid] AND 2023[dp]:2024[dp] AND eng[la]"
+    assert compile_search("pubmed", "PMID: 39674147", [], {}) == "39674147[pmid]"
+    assert compile_search("pubmed", "2024", None, {}) == "2024"
+    assert compile_search("pubmed", "PMID 38114474 and foreshore erosion", None, {}) == "PMID 38114474 and foreshore erosion"
+
+
 def test_registered_proceedings_type_survives_a_generic_web_article_label():
     from research_verify.publication import publish_report
 

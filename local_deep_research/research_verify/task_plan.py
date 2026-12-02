@@ -222,6 +222,9 @@ def compile_search(engine, query, concepts, plan, native_query=False):
         return DatabaseSearch(" AND ".join([f"({query})", *clauses]) if clauses and query else query, engine)
     groups = clean_concepts(concepts) or (list(plan.get("concepts", [])) if not query else [])
     if not any(groups):
+        if engine == "pubmed" and query and not query.strip().isdecimal() and (pmid := extract_pmid(query)):
+            clauses = [clause for clause in (date_clause, language_clause) if clause]
+            return DatabaseSearch(" AND ".join([f"{pmid}[pmid]", *clauses]), engine)
         raw_date_clause = date_clause if date_clause and (
             engine == "europepmc" or years.get("start_date") or language_clause
         ) else ""
