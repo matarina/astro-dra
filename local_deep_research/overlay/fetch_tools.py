@@ -27,6 +27,7 @@ in-strategy implementation, so downstream prompt formatting is unchanged.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
@@ -37,7 +38,7 @@ from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
 from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
 from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
-from research_verify.source_identity import identity_fields, url_identifiers
+from research_verify.source_identity import identity_fields, source_kind, url_identifiers
 
 from local_deep_research.utilities.js_rendering import (
     read_js_rendering_setting as _read_js_rendering_setting,
@@ -571,6 +572,15 @@ def _fetch_raw_content(
             egress_context=egress_context,
         ) as fetcher:
             result = fetcher.fetch(url, max_length=CONTENT_MAX_LENGTH)
+        fetched_url = result.get("url") or url
+        if (result.get("status") == "success"
+                and (result.get("title") or "").strip().startswith("[Invalid form]")
+                and urlsplit(fetched_url).hostname == "pubmed.ncbi.nlm.nih.gov"
+                and source_kind({"link": fetched_url}) == "search_result"):
+            return None, url, (
+                "PubMed rejected this search-results page request. "
+                "Use the PubMed search tool for the query. This error page cannot establish a result count."
+            )
 
     return result, url, None
 

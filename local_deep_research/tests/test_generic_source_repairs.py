@@ -68,6 +68,32 @@ def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_
             assert identity_provenance(source)["provider"] == "pubmed"
 
 
+@pytest.mark.parametrize(("url", "title", "rejected"), [
+    ("https://pubmed.ncbi.nlm.nih.gov/?term=field", "[Invalid form] - Search Results - PubMed", True),
+    ("https://pubmed.ncbi.nlm.nih.gov/?term=field", "Field - Search Results - PubMed", False),
+    ("https://example.org/search?term=field", "[Invalid form] article", False),
+])
+def test_fetch_distinguishes_pubmed_error_pages_from_evidence(monkeypatch, url, title, rejected):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from local_deep_research.content_fetcher import ContentFetcher
+
+    def fetch(self, requested_url, **kwargs):
+        assert requested_url == url
+        return {"status": "success", "url": requested_url, "title": title,
+                "content": "The request returned this text."}
+
+    monkeypatch.setattr(ContentFetcher, "fetch", fetch)
+    sources = collector()
+    message = build_fetch_tool("full", sources).invoke({"url": url})
+
+    if rejected:
+        assert "PubMed rejected" in message
+        assert sources.find_by_url(url) is None
+    else:
+        assert "[1]" in message
+        assert sources.find_by_url(url) == 1
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text
