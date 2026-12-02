@@ -70,11 +70,11 @@ def _article_root(xml):
 def _matched_article(xml, record, pmid):
     root = _article_root(xml)
     if root is None:
-        return None, None
+        return None, None, {}
     local = lambda element: element.tag.rsplit("}", 1)[-1]
     meta = root.find("{*}front/{*}article-meta") if local(root) == "article" else None
     if meta is None:
-        return None, None
+        return None, None, {}
     ids = {e.get("pub-id-type"): "".join(e.itertext()).strip()
            for e in meta if local(e) == "article-id"}
     expected = {"pmid": str(pmid or ""), "pmc": str(record.get("pmcid") or ""),
@@ -87,13 +87,17 @@ def _matched_article(xml, record, pmid):
         if value and found[name]:
             matches.append(normalize(name, value) == normalize(name, found[name]))
     if not matches or not all(matches):
-        return None, None
-    return root, meta
+        return None, None, {}
+    from .source_identity import identity_fields
+    pmc_number = normalize("pmc", found["pmc"])
+    identifiers = identity_fields({"doi": found["doi"], "pmid": found["pmid"],
+                                   "pmcid": "PMC" + pmc_number if pmc_number else ""})
+    return root, meta, identifiers
 
 
 def article_abstract(xml, record, pmid=None, *, metadata=None):
     """Read original-language JATS abstracts from the matched article only."""
-    root, meta = _matched_article(xml, record, pmid)
+    root, meta, _ = _matched_article(xml, record, pmid)
     if meta is None:
         return None
     if metadata is not None:
@@ -136,7 +140,7 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         # An emitted bookkeeping marker cannot manufacture a textual body.
         if article_text(xml, record, pmid, require_body=True) is None:
             return None
-    root, meta = _matched_article(xml, record, pmid)
+    root, meta, identifiers = _matched_article(xml, record, pmid)
     if root is None:
         return None
     local = lambda element: element.tag.rsplit("}", 1)[-1]
@@ -169,6 +173,7 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
 
     title = next((e for e in meta.iter() if local(e) == "article-title"), None)
     if metadata is not None:
+        metadata["identifiers"] = identifiers
         own_title = meta.find("{*}title-group/{*}article-title")
         if own_title is not None and (value := xml_text(own_title).strip()):
             metadata["title"] = value

@@ -15,7 +15,7 @@ from .headed_article import observed_access_barrier, public_article_body, publis
 from .pmc_identity import publisher_article_ids, publisher_html_view, publisher_preview_text
 from .public_browser import MAX_WAIT, fetch_page
 from .source_evidence import _body_available
-from .source_identity import canonical_url, identity_fields, source_kind, url_identifiers
+from .source_identity import canonical_url, identity_fields, identity_provenance, source_kind, url_identifiers
 
 _BODY_STATES = {
     "retrieved_full_text", "retrieved_publisher_text", "retrieved_repository_pdf",
@@ -255,9 +255,13 @@ def prepare_article_access(sources, settings, trace):
         except Exception as exc:
             client.events.append({"status": "http_retrieval_error", "error_type": type(exc).__name__})
             article = None
-        resolved = identity_fields(client.resolved_record or {})
-        if resolved.get("pmcid") and not identity_fields(source).get("pmcid"):
-            source["pmcid"] = resolved["pmcid"]
+        resolved = {**identity_fields(client.resolved_record or {}), **(article or {}).get("identifiers", {})}
+        known = identity_fields(source)
+        shared = known.keys() & resolved.keys()
+        pii_checked = any(event.get("status") == "pii_matched" for event in client.events)
+        if (resolved and (shared or pii_checked) and identity_provenance(source)["status"] != "conflict"
+                and all(known[key] == resolved[key] for key in shared)):
+            source.update({key: value for key, value in resolved.items() if not source.get(key)})
         if not _has_abstract(source):
             if abstract := client.archive_abstract:
                 source.update(abstract=abstract["text"], _abstract_url=abstract["url"])

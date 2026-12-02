@@ -4,6 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
+from .source_identity import identity_fields, identity_provenance, with_identity
 from .structured_output import select_ids
 
 
@@ -80,8 +81,17 @@ class RegistrationAccess:
                         if int(source["index"]) not in selected:
                             source["_registration_access"] = "not_requested"
                             continue
-                        if result.get("pmcid") and not source.get("pmcid"):
-                            source["pmcid"] = result["pmcid"]
+                        current_ids = identity_fields(source)
+                        acquired_ids = identity_fields(result)
+                        shared = current_ids.keys() & acquired_ids.keys()
+                        if (acquired_ids and identity_provenance(source)["status"] != "conflict"
+                                and all(current_ids[key] == acquired_ids[key] for key in shared)):
+                            additions = {key: value for key, value in acquired_ids.items() if not source.get(key)}
+                            if additions:
+                                source.update(additions)
+                                source.update(with_identity(source))
+                                for key in self.collector._identity_keys(source):
+                                    self.collector._identity_map.setdefault(key, source)
                         receipt = result.get("_fulltext_access") or {}
                         source["_registration_access"] = receipt.get("status", "unresolved")
                         if has_article_body(source):

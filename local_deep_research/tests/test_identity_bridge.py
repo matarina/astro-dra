@@ -65,3 +65,19 @@ def test_partial_service_metadata_uses_converter_without_replacing_text():
         pmc_identifiers=lambda s:{'pmcid':'PMC22','pmid':'11','doi':'10.1234/right'})
     resolve_source_identities(sources,fetcher,required_ids={7})
     assert sources[0]['pmid']=='11' and sources[0]['content']=='Original snapshot.'
+
+
+def test_matched_archive_returns_only_the_articles_own_identifiers():
+    from research_verify.pmc_identity import article_text
+
+    xml = '''<article><front><article-meta>
+        <article-id pub-id-type="pmc">42</article-id>
+        <article-id pub-id-type="pmid">71</article-id>
+        <article-id pub-id-type="doi">10.1020/Trial</article-id>
+        </article-meta></front><body><p>Measurements from the trial.</p></body>
+        <back><ref-list><ref><pub-id pub-id-type="doi">10.1020/other</pub-id></ref></ref-list></back>
+        </article>'''
+    metadata = {}
+    assert article_text(xml, {"pmcid": "PMC42"}, require_body=True, metadata=metadata)
+    assert metadata["identifiers"] == {"pmcid": "PMC42", "pmid": "71", "doi": "10.1020/trial"}
+    assert article_text(xml, {"pmcid": "PMC42", "doi": "10.1020/other"}, require_body=True) is None
