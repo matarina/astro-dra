@@ -20,6 +20,7 @@ _research_id = ContextVar("synthesis_trace_research_id", default=None)
 _SENSITIVE = re.compile(r"api[_-]?key|password|secret|authorization|credential|access[_-]?token", re.I)
 _SOURCE_FIELDS = ("index", "title", "link", "url", "doi", "pmid", "pmcid", "journal",
                   "issn", "eissn", "essn",
+                  "journal_volume", "journal_issue",
                   "journal_ref", "pubdate", "publication_date", "year", "authors", "authors_by_affiliation", "publisher_byline",
                   "language", "languages", "lang", "platform", "technology",
                   "population", "sample_size", "groups", "outcome",

@@ -324,6 +324,7 @@ def test_reference_headings_inside_code_are_preserved():
 @pytest.mark.parametrize("difference", [None, "abstract", "issue", "language", "comment", "other_doi", "article_text", "ambiguous"])
 def test_bibliography_groups_matching_index_records_without_altering_evidence(difference):
     from research_verify.evidence_fetch import from_epmc
+    from research_verify.synthesis_trace import source_snapshot
 
     article = {
         "title": "Duration of a seasonal field observation",
@@ -366,6 +367,9 @@ def test_bibliography_groups_matching_index_records_without_altering_evidence(di
     assert sources == original_sources
     assert result.report_body == body
     assert [row.original_indices for row in result.sources] == ([[12, 4]] if difference is None else [[12], [4]])
+    frozen = json.loads(json.dumps(source_snapshot(sources)))
+    replay = publish_report(body, frozen, cfg=VerifyConfig(enable_verify=False))
+    assert replay.content == result.content and replay.sources == result.sources
     if difference is None:
         assert result.sources[0].paper_id == "doi:10.1234/observation"
         assert result.sources[0].url == sources[1]["link"]
