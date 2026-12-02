@@ -375,6 +375,7 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
             **{key: source.get(key) or metadata[key] for key in (
                 "authors", "authors_by_affiliation", "journal", "pubdate"
             ) if source.get(key) or metadata.get(key)},
+            **identity_fields((article or {}).get("identifiers") or {}),
             **identity_fields(metadata),
             **identity,
             "link": link,

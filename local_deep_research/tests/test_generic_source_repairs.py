@@ -134,7 +134,10 @@ def test_explicit_fetch_attempts_a_skipped_metadata_only_paper_once(monkeypatch,
         self.resolved_record = {"source": "MED", "id": "12345", "title": "A study of public parks"}
         self.archive_abstract = None
         if body_available:
-            return {"body": "Study measurements.", "url": source["link"], "status": "retrieved_full_text"}
+            return {
+                "body": "Study measurements.", "url": source["link"], "status": "retrieved_full_text",
+                "identifiers": {"pmid": "12345", "doi": "10.1000/field-study", "pmcid": "PMC12345"},
+            }
 
     monkeypatch.setattr(EvidenceFetcher, "source_article", read)
     sources = collector()
@@ -147,7 +150,11 @@ def test_explicit_fetch_attempts_a_skipped_metadata_only_paper_once(monkeypatch,
         second = tool.invoke({"source_id": 1})
         assert retrieved == ["12345"]
         assert sources.find_by_url(url) == 1
-        assert sources.find_by_index(1)["_article_route_complete"]
+        registered = sources.find_by_index(1)
+        assert registered["_article_route_complete"]
+        if body_available:
+            assert registered["doi"] == "10.1000/field-study"
+            assert registered["pmcid"] == "PMC12345"
         expected = "Study measurements." if body_available else "Full text was not retrieved in this run."
         assert expected in first
         assert expected in second
