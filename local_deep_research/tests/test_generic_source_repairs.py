@@ -16,14 +16,27 @@ from test_synthesis_trace import read_stages
 from research_verify.generation import format_source_documents
 
 
-@pytest.mark.parametrize("original_title", [None, "An unrelated paper"])
-def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_title):
+@pytest.mark.parametrize(("original_title", "already_verified"), [
+    (None, False),
+    ("An unrelated paper", False),
+    ("An unrelated paper", True),
+])
+def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_title, already_verified):
     from research_verify import article_access
+    from research_verify.record_identity import make_record_provenance
     from research_verify.registration_access import RegistrationAccess
     from research_verify.source_identity import identity_provenance
 
     doi = "10.1000/field-study"
     title = "A field study of summer temperatures"
+    registered = {"link": f"https://doi.org/{doi}", "title": original_title}
+    if already_verified:
+        registered["_verify"] = {
+            "verified": True,
+            "record_provenance": make_record_provenance("pubmed", {
+                "uid": "123", "doi": doi, "title": original_title,
+            }),
+        }
 
     def read(client, source):
         client.resolved_record = {
@@ -38,7 +51,7 @@ def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_
     model = SimpleNamespace(invoke=lambda _: '{"selected_source_ids":[1]}')
     access = c.registration_access = RegistrationAccess(c, model, {}, "What was measured?")
     try:
-        index = c.find_or_add_result({"link": f"https://doi.org/{doi}", "title": original_title})
+        index = c.find_or_add_result(registered)
         access.wait_for(index)
         source = c.find_by_index(index)
     finally:
@@ -51,6 +64,8 @@ def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_
     else:
         assert source["title"] == original_title
         assert "record_provenance" not in source
+        if already_verified:
+            assert identity_provenance(source)["provider"] == "pubmed"
 
 
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():

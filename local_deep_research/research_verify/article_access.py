@@ -14,6 +14,7 @@ from .evidence_fetch import EvidenceFetcher, from_epmc
 from .headed_article import observed_access_barrier, public_article_body, publisher_backmatter_only
 from .pmc_identity import publisher_article_ids, publisher_html_view, publisher_preview_text
 from .public_browser import MAX_WAIT, fetch_page
+from .record_identity import bind_record_provenance
 from .source_evidence import _body_available
 from .source_identity import canonical_url, identity_fields, identity_provenance, source_kind, url_identifiers
 
@@ -268,7 +269,11 @@ def prepare_article_access(sources, settings, trace):
                     "title": source.get("title") or index_record["title"],
                     "record_provenance": index_record["record_provenance"],
                 }
-                if identity_provenance({**source, **metadata})["status"] == "confirmed":
+                record = {**source, **metadata}
+                proof = bind_record_provenance(
+                    record, identity_fields(record), metadata["record_provenance"],
+                )
+                if proof["status"] == "confirmed":
                     source.update(metadata)
         if not _has_abstract(source):
             if abstract := client.archive_abstract:

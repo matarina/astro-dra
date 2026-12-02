@@ -4,6 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
+from .record_identity import bind_record_provenance
 from .source_identity import identity_fields, identity_provenance, with_identity
 from .structured_output import select_ids
 
@@ -93,7 +94,11 @@ class RegistrationAccess:
                                     "title": source.get("title") or result.get("title"),
                                     "record_provenance": result["record_provenance"],
                                 }
-                                if identity_provenance({**source, **additions, **metadata})["status"] == "confirmed":
+                                record = {**source, **additions, **metadata}
+                                proof = bind_record_provenance(
+                                    record, identity_fields(record), metadata["record_provenance"],
+                                )
+                                if proof["status"] == "confirmed":
                                     additions.update(metadata)
                             if additions:
                                 source.update(additions)
