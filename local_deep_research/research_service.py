@@ -391,26 +391,37 @@ def _compact_citations(
 ) -> tuple[str, list[dict]]:
     """Number resolved Markdown citations in first-use order."""
     from research_verify.evidence import SourceLookup, paper_identity
+    from research_verify.publication import SourceCollector
     from research_verify.report_syntax import citation_spans
-    from research_verify.source_identity import identity_fields
+    from research_verify.source_identity import identity_fields, reconcile_identities
 
-    lookup = SourceLookup([{"index": i, **source} for i, source in enumerate(sources, 1)
-                           if isinstance(source, dict)])
+    records = [{"index": i, **source} for i, source in enumerate(sources, 1)
+               if isinstance(source, dict)]
+    lookup = SourceLookup(records)
+    reconciled = SourceLookup(reconcile_identities(records))
     citations = citation_spans(answer, require_entries=True)
     order = dict.fromkeys(i for citation in citations for i in citation.indices)
     unresolved = {i for i in order if lookup.find_by_index(i) is None}
+    cited = order.keys() - unresolved
+    aliases = SourceCollector(records).bibliographic_aliases
     selected, mapping, identities = [], {}, {}
     next_index = 1
     for index in order:
         if index in unresolved:
             continue
-        source = lookup.find_by_index(index)
-        key = paper_identity(source) or ("index", index)
-        incoming_ids = identity_fields(source)
+        alias = aliases.get(index)
+        source_index = alias if alias in cited else index
+        source = lookup.find_by_index(source_index)
+        identified = reconciled.find_by_index(source_index) or source
+        key = paper_identity(identified) or ("index", index)
+        incoming_ids = identity_fields(identified)
         for existing in identities.get(key, ()):
             previous_ids = identity_fields(existing)
             if all(previous_ids[k] == incoming_ids[k] for k in previous_ids.keys() & incoming_ids.keys()):
                 _merge_citation_source(existing, source)
+                for field, value in incoming_ids.items():
+                    if not existing.get(field):
+                        existing[field] = value
                 existing["original_indices"].append(str(index))
                 mapping[index] = existing
                 break

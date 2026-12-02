@@ -93,6 +93,48 @@ class SourceCollector:
             else:
                 self.sources[index] = copied
 
+        from .source_identity import document_type, identity_fields, identity_provenance
+
+        # Some Europe PMC catalog records omit standard identifiers. Keep their
+        # source text and audit indices when exact journal metadata and abstract
+        # support a shared bibliography entry with an identified record.
+        indexed_issues = {}
+        dash_forms = str.maketrans("–−", "--")
+        for index, source in self.sources.items():
+            if (index in self.ambiguous or not source.get("journal_issue")
+                    or source.get("identity_status") == "conflict"):
+                continue
+            proof = identity_provenance(source)
+            if (proof.get("provider") != "europepmc" or proof["status"] != "confirmed"
+                    or document_type(source) not in {"journal_article", "research_article"}):
+                continue
+            authors = source.get("authors")
+            abstract = source.get("abstract")
+            year = str(source.get("pubdate") or "")[:4]
+            fields = (source.get("journal"), source.get("journal_volume"), source.get("journal_issue"),
+                      year, source.get("language"), source.get("title"))
+            if not all(isinstance(field, str) and field.strip() for field in fields):
+                continue
+            if not isinstance(authors, list) or not authors or not all(isinstance(name, str) for name in authors):
+                continue
+            if not isinstance(abstract, str) or not abstract.strip():
+                continue
+            key = (*(" ".join(field.split()).casefold().rstrip(".") for field in fields),
+                   tuple(authors), " ".join(abstract.translate(dash_forms).split()))
+            indexed_issues.setdefault(key, []).append(source)
+        self.bibliographic_aliases = {}
+        for matches in indexed_issues.values():
+            if len(matches) != 2:
+                continue
+            first, second = matches
+            if identity_fields(first):
+                first, second = second, first
+            if (not identity_fields(first) and identity_fields(second)
+                    and first.get("content_type") in {"abstract", "metadata"}
+                    and not (first.get("fetched_content") or first.get("body")
+                             or first.get("fetched_content_chars") or first.get("body_chars"))):
+                self.bibliographic_aliases[first["index"]] = second["index"]
+
     def find_by_index(self, index: int):
         return None if index in self.ambiguous else self.sources.get(index)
 
@@ -172,7 +214,7 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
                     research_spec=None, writer_context=None, pending_findings=None,
                     proposed_changes=None) -> Publication:
     """Number/link citations and optionally audit; no semantic rewriting or QC gate."""
-    from .source_identity import identity_fields, reconcile_identities
+    from .source_identity import reconcile_identities
     collector = SourceCollector(reconcile_identities(sources, publisher_ids=lambda s: source_piis(s, s["identity_provenance"])))
     selected, warnings, identities = [], [], {}
     modern = _schema_version in {"2.2", "2.3", "2.6", "2.7", "2.8"}
@@ -181,52 +223,16 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
                   expand_mixed=_schema_version in {"2.7", "2.8"})
     order = cited_indices(draft, **syntax) if modern else legacy_cited_indices(draft)
     missing = {index for index in order if collector.find_by_index(index) is None}
-    # Some Europe PMC catalog records omit standard identifiers. Keep their
-    # source text and audit indices when exact journal metadata and abstract
-    # support a shared bibliography entry with an identified record.
-    indexed_issues = {}
-    dash_forms = str.maketrans("–−", "--")
-    for index, source in collector.sources.items():
-        if index in collector.ambiguous:
-            continue
-        proof = source["identity_provenance"]
-        if (proof.get("provider") != "europepmc" or proof["status"] != "confirmed"
-                or source["document_type"] not in {"journal_article", "research_article"}):
-            continue
-        authors = source.get("authors")
-        abstract = source.get("abstract")
-        year = str(source.get("pubdate") or "")[:4]
-        fields = (source.get("journal"), source.get("journal_volume"), source.get("journal_issue"),
-                  year, source.get("language"), source.get("title"))
-        if not all(isinstance(field, str) and field.strip() for field in fields):
-            continue
-        if not isinstance(authors, list) or not authors or not all(isinstance(name, str) for name in authors):
-            continue
-        if not isinstance(abstract, str) or not abstract.strip():
-            continue
-        key = (*(" ".join(field.split()).casefold().rstrip(".") for field in fields),
-               tuple(authors), " ".join(abstract.translate(dash_forms).split()))
-        indexed_issues.setdefault(key, []).append(source)
-    aliases = {}
-    cited = set(order)
-    for matches in indexed_issues.values():
-        if len(matches) != 2:
-            continue
-        first, second = matches
-        if identity_fields(first):
-            first, second = second, first
-        if (first["index"] in cited and second["index"] in cited
-                and not identity_fields(first) and identity_fields(second)
-                and first.get("content_type") in {"abstract", "metadata"}
-                and not first.get("fetched_content")):
-            aliases[first["index"]] = second
+    cited = set(order) - missing
     next_index = 1
     for index in order:
         source = collector.find_by_index(index)
         if source is None:
             warnings.append(f"unresolved_citation:{index}")
             continue
-        source = aliases.get(index, source)
+        alias = collector.bibliographic_aliases.get(index)
+        if alias in cited:
+            source = collector.find_by_index(alias)
         identity = paper_identity(source) or f"unresolved:{index}"
         group = source["_publication_identity_group"]
         if group in identities:

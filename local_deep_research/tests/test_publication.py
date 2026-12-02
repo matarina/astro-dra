@@ -373,3 +373,37 @@ def test_bibliography_groups_matching_index_records_without_altering_evidence(di
     if difference is None:
         assert result.sources[0].paper_id == "doi:10.1234/observation"
         assert result.sources[0].url == sources[1]["link"]
+
+    from local_deep_research.web.services.research_service import _compact_citations
+
+    _, displayed = _compact_citations(body, frozen)
+    assert [entry["original_indices"] for entry in displayed] == [
+        [str(index) for index in row.original_indices] for row in result.sources
+    ]
+    if difference is None:
+        assert displayed[0]["doi"] == "10.1234/observation"
+        assert displayed[0]["link"] == sources[1]["link"]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_web_compaction_uses_identifiers_from_bound_registry_receipts(verified):
+    from local_deep_research.web.services.research_service import _compact_citations
+    from research_verify.record_identity import make_record_provenance
+
+    doi = "10.1234/observation"
+    receipt = make_record_provenance("pubmed", {
+        "uid": "12345", "title": "A field observation", "doi": doi,
+    })
+    sources = [
+        {"index": 5, "link": "https://pubmed.ncbi.nlm.nih.gov/12345/",
+         "_verify": {"verified": verified, "record_provenance": receipt}},
+        {"index": 9, "link": f"https://doi.org/{doi}", "title": "A field observation"},
+    ]
+    before = deepcopy(sources)
+    rendered, displayed = _compact_citations("Found [5]. Confirmed [9].", sources)
+
+    assert sources == before
+    assert [row["original_indices"] for row in displayed] == ([["5", "9"]] if verified else [["5"], ["9"]])
+    assert rendered == ("Found [1]. Confirmed [1]." if verified else "Found [1]. Confirmed [2].")
+    if verified:
+        assert displayed[0]["doi"] == doi
