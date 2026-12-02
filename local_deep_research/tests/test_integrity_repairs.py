@@ -202,6 +202,25 @@ def test_compaction_keeps_an_already_read_source_when_its_formatted_block_overfl
     assert len(material) <= 8900
 
 
+def test_source_reading_keeps_exact_quotes_when_the_model_copies_a_control_character():
+    from research_verify.source_reading import build_reading_notes
+
+    first = "The old PDF printed an unreadable \x00eld label."
+    second = "The canopy reduced afternoon heat."
+    text = first + " " + second
+    reply = json.dumps({"readings": [{
+        "source_id": 7, "observations": [{"subject_quote": "The canopy", "quote": second}],
+        "reported_limits": [first, "An unlocated \x00eld."],
+    }]}).replace("\\u0000", "\x00")
+
+    notes = build_reading_notes(reply, {7: text}, include_roles=False)
+
+    assert [entry["quote"] for entry in notes["observations"]] == [second]
+    limit, = notes["reported_limits"]
+    assert text[limit["start"]:limit["end"]] == first
+    assert notes["rejections"] == [{"source_id": 7, "reason": "quote_not_in_supplied_text"}]
+
+
 def test_abstract_passage_already_visible_keeps_its_location_without_copying_text():
     url = "https://example.org/field-study"
     abstract = "Field measurements compare two sites. The first site was cooler."

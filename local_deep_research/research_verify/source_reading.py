@@ -27,10 +27,13 @@ def _index(value):
 
 
 def _object(text):
+    # Extracted source text can contain literal control characters that the
+    # model copies verbatim. Quotes still have to match the supplied text.
+    decoder = json.JSONDecoder(strict=False)
     candidates = []
     for match in re.finditer(r"\{", text):
         try:
-            obj, _ = json.JSONDecoder().raw_decode(text, match.start())
+            obj, _ = decoder.raw_decode(text, match.start())
         except ValueError:
             continue
         if isinstance(obj, dict) and isinstance(obj.get("readings"), list):
