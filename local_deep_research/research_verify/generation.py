@@ -321,7 +321,7 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
             text = context + "\n\n" + "\n\n".join(
                 f"ORIGINAL PASSAGE ({item['url']}, characters {item['start']}–{item['end']}):\n"
                 + (item["section_context"] + "\n" if item.get("section_context") else "")
-                + ("Passage text is included above." if body_fits and item["text"] in context else item["text"])
+                + ("Passage text is included above." if item["text"] in context else item["text"])
                 for item in passages
             )
             scope = "; verified text locations in acquired material"

@@ -202,6 +202,29 @@ def test_compaction_keeps_an_already_read_source_when_its_formatted_block_overfl
     assert len(material) <= 8900
 
 
+def test_abstract_passage_already_visible_keeps_its_location_without_copying_text():
+    url = "https://example.org/field-study"
+    abstract = "Field measurements compare two sites. The first site was cooler."
+    observation = "The first site was cooler."
+    other = "The instruments were installed at both sites."
+    start = abstract.index(observation)
+    passages = [
+        {"url": url, "start": start, "end": start + len(observation), "text": observation},
+        {"url": url, "start": 120, "end": 120 + len(other), "text": other},
+    ]
+    document = SimpleNamespace(page_content=abstract, metadata={
+        "index": 7, "title": "Field study", "source": url, "abstract": abstract,
+        "evidence_type": "abstract (not the full paper)", "_evidence_passages": passages,
+    })
+
+    view = format_source_documents([document]).views[7]
+
+    assert view["text"].count(observation) == 1
+    assert f"characters {start}–{start + len(observation)}" in view["text"]
+    assert other in view["text"]
+    assert view["evidence_passages"] == passages
+
+
 def test_compact_review_keeps_online_and_record_dates_for_the_same_source():
     from research_verify.evidence_flow import _review_material
 
