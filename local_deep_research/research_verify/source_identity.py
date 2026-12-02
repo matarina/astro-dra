@@ -412,6 +412,10 @@ def reconcile_identities(sources, *, publisher_ids=None):
     for i, ids in enumerate(identities):
         if not isinstance(records[i], dict) or records[i]["identity_status"] == "conflict":
             continue
+        proof = records[i]["identity_provenance"]
+        if proof["status"] == "confirmed":
+            for key, value in explicit_identifiers(proof["identifiers"]).items():
+                ids.setdefault(key, value)
         if publisher_ids is not None:
             piis = publisher_ids(records[i])
             if len(piis) > 1:

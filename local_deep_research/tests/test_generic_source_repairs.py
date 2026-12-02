@@ -148,6 +148,28 @@ def test_publication_resolves_aliases_in_both_citation_orders_without_mutating_t
     assert sources == original
 
 
+@pytest.mark.parametrize("verified", [True, False])
+def test_publication_uses_stable_ids_from_a_bound_verification_record(verified):
+    from research_verify.record_identity import make_record_provenance
+
+    doi = "10.1000/field-study"
+    sources = [
+        {"index": 8, "link": "https://pubmed.ncbi.nlm.nih.gov/12345/",
+         "_verify": {"verified": verified, "record_provenance": make_record_provenance("pubmed", {
+             "uid": "12345", "doi": doi, "title": "A field study",
+         })}},
+        {"index": 9, "link": f"https://doi.org/{doi}", "title": "A field study"},
+    ]
+    for body in ("A [8]. B [9].", "B [9]. A [8]."):
+        publication = publish_report(body, sources, cfg=VerifyConfig(enable_verify=False))
+        assert publication.report_body == body
+        assert len(publication.sources) == (1 if verified else 2)
+        if verified:
+            assert set(publication.sources[0].original_indices) == {8, 9}
+            assert publication.sources[0].paper_id == f"doi:{doi}"
+    assert "doi" not in sources[0]
+
+
 def test_conflicting_identifiers_and_same_titles_do_not_force_merge():
     records = [{'index': 1, 'pmid': '12', 'doi': '10.1000/a', 'title': 'Same title'},
                {'index': 2, 'pmid': '12', 'doi': '10.1000/b', 'title': 'Same title'}]
