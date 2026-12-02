@@ -253,6 +253,23 @@ def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
     assert "Temperatures beneath\nstreet trees" in body
 
 
+@pytest.mark.parametrize(("codes", "expected"), [
+    ([], None),
+    (["eng"], "eng"),
+    (["eng", "fre"], ["eng", "fre"]),
+])
+def test_pubmed_record_preserves_all_publication_languages(monkeypatch, codes, expected):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    tags = "".join(f"<Language>{code}</Language>" for code in codes)
+    xml = f"""<PubmedArticleSet><PubmedArticle><MedlineCitation>
+        <PMID>123</PMID><Article><ArticleTitle>Field study</ArticleTitle>
+        {tags}</Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"""
+    client = EvidenceFetcher(get=lambda: None)
+    monkeypatch.setattr(client, "read", lambda *_args, **_kwargs: xml)
+    assert client._lookup_pubmed_record("123")["language"] == expected
+
+
 @pytest.mark.parametrize(("supplied_abstract", "indexed_doi", "expected"), [
     ("", "10.1000/field-study", "Temperature was measured beneath tree canopies."),
     ("", "10.1000/different", None),

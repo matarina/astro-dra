@@ -442,10 +442,11 @@ class EvidenceFetcher:
         abstract = "\n".join((node.get("Label") + ": " if node.get("Label") else "")
                              + (xml_text(node) if len(node) else node.text or "") for node in sections).strip()
         title = records[0].find("MedlineCitation/Article/ArticleTitle")
+        languages = [node.text for node in records[0].findall("MedlineCitation/Article/Language") if node.text]
         record = {**ids, "title": xml_text(title) if title is not None else "",
                   "abstract": abstract, "abstract_url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
                   "journal": records[0].findtext("MedlineCitation/Article/Journal/Title"),
-                  "language": records[0].findtext("MedlineCitation/Article/Language"),
+                  "language": languages[0] if len(languages) == 1 else languages or None,
                   "publication_types": [node.text for node in records[0].findall(
                       "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
         return record
