@@ -52,6 +52,27 @@ def test_publication_links_citations_after_wrapped_bare_urls(prose):
     assert validate_publication(old.content, old.metadata()) == old
 
 
+@pytest.mark.parametrize("group", ["[7,9–10]", "【7，9–10】"])
+def test_mixed_reference_lists_preserve_literals_and_legacy_reports(group):
+    from research_verify.evidence_flow import review_units
+    from research_verify.publication import _publish_report
+
+    body = f"Field results {group}.\n\nIntervals [9–10]. Code `[7,9–10]`."
+    sources = [dict(source(i), doi="", link=f"https://example.org/articles/{i}") for i in (7, 9, 10)]
+    publication = publish_report(body, sources)
+    expected = ", ".join(
+        f"[[{index}]](https://example.org/articles/{source_id})"
+        for index, source_id in enumerate((7, 9, 10), 1)
+    )
+    assert publication.content == body.replace(group, expected, 1)
+    assert review_units(body)[0].citations == [7, 9, 10]
+    assert validate_publication(publication.content, publication.metadata()) == publication
+
+    old = _publish_report(body, sources, _schema_version="2.6")
+    assert old.content == body
+    assert validate_publication(old.content, old.metadata()) == old
+
+
 @pytest.mark.parametrize("verdict", ["supported", "partial", "unsupported", "unverifiable"])
 def test_every_advisory_verdict_preserves_all_report_content(verdict):
     model = Judge(verdict)

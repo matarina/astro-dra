@@ -18,10 +18,11 @@ _REFERENCES = re.compile(
 )
 
 
-def cited_indices(body: str, *, expand_ranges=True, wrapped_url_citations=True) -> list[int]:
+def cited_indices(body: str, *, expand_ranges=True, expand_mixed=True, wrapped_url_citations=True) -> list[int]:
     """First appearance in prose; bibliography labels and code are not citations."""
-    return list(dict.fromkeys(i for citation in citation_spans(body, expand_ranges=expand_ranges,
-                                  wrapped_url_citations=wrapped_url_citations) for i in citation.indices))
+    spans = citation_spans(body, expand_ranges=expand_ranges, expand_mixed=expand_mixed,
+                           wrapped_url_citations=wrapped_url_citations)
+    return list(dict.fromkeys(index for citation in spans for index in citation.indices))
 
 
 def legacy_cited_indices(body: str) -> list[int]:
@@ -112,11 +113,12 @@ def render_report(body: str, sources) -> str:
     return body
 
 
-def render_report_current(body: str, sources, *, expand_ranges=True, wrapped_url_citations=True) -> str:
+def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixed=True, wrapped_url_citations=True) -> str:
     """2.2 citation formatting preserves code, destinations and original prose."""
     mapped = {old: source for source in sources for old in source.original_indices}
-    for citation in reversed(citation_spans(body, expand_ranges=expand_ranges,
-                                  wrapped_url_citations=wrapped_url_citations)):
+    spans = citation_spans(body, expand_ranges=expand_ranges, expand_mixed=expand_mixed,
+                           wrapped_url_citations=wrapped_url_citations)
+    for citation in reversed(spans):
         if not any(i in mapped for i in citation.indices):
             continue  # Retain the literal unresolved label/link; never guess.
         labels = []

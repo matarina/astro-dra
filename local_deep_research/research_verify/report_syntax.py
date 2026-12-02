@@ -206,8 +206,17 @@ def inline_coordinates(text, env=None, *, wrapped_url_citations=True):
 
 _EXTENDED_NUMERIC_LABEL = re.compile(NUMERIC_LABEL.pattern.replace(r"\s*,\s*", r"\s*[,，]\s*"))
 
+_RANGE_SEPARATOR = r"[ \t]*[-–—][ \t]*"
+_LIST_ITEM = rf"[0-9]+(?:{_RANGE_SEPARATOR}[0-9]+)?"
+_MIXED_LABEL = re.compile(
+    rf"(?<!\[)(?:\[\[({_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_LIST_ITEM})+)\]\]"
+    rf"|\[({_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_LIST_ITEM})+)\]"
+    rf"|【({_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_LIST_ITEM})+)】)(?!\])"
+)
 
-def citations_in(text, env=None, *, extended=False, expand_ranges=True, wrapped_url_citations=True):
+
+def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_mixed=True,
+                 wrapped_url_citations=True):
     record = inline_coordinates(text, env, wrapped_url_citations=wrapped_url_citations)
     result = list(record["linked"])
     labels = _EXTENDED_NUMERIC_LABEL if extended else NUMERIC_LABEL
@@ -215,6 +224,27 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, wrapped_
         if any(start < match.end() and match.start() < end for start, end in record["protected"]):
             continue
         result.append(Citation(match.start(), match.end(), _indices(match)))
+    if expand_ranges and expand_mixed:
+        occupied = record["protected"] + [(item.start, item.end) for item in result]
+        for match in _MIXED_LABEL.finditer(text):
+            if any(start < match.end() and match.start() < end for start, end in occupied):
+                continue
+            label = next(group for group in match.groups() if group is not None)
+            # A comma distinguishes a list from a bracketed numeric interval.
+            if not re.search(_RANGE_SEPARATOR, label):
+                continue
+            indices = []
+            for item in re.split(r"[,，]", label):
+                bounds = re.split(_RANGE_SEPARATOR, item.strip())
+                try:
+                    first, last = int(bounds[0]), int(bounds[-1])
+                except ValueError:
+                    break
+                if not 0 <= last - first < 10_000 - len(indices):
+                    break
+                indices.extend(range(first, last + 1))
+            else:
+                result.append(Citation(match.start(), match.end(), tuple(dict.fromkeys(indices))))
     # Only join citations already identified by the Markdown parser. Literal
     # examples, link destinations and bibliography labels keep their semantics.
     result.sort(key=lambda item: item.start)
@@ -226,7 +256,7 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, wrapped_
             previous = grouped[-1]
             first, last = previous.indices[0], citation.indices[0]
             separator = text[previous.end:citation.start]
-            if re.fullmatch(r"[ \t]*[-–—][ \t]*", separator):
+            if re.fullmatch(_RANGE_SEPARATOR, separator):
                 # Avoid expanding an unbounded integer interval from model text.
                 if 0 <= last - first < 10_000:
                     grouped[-1] = Citation(previous.start, citation.end, tuple(range(first, last + 1)))
@@ -235,8 +265,12 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, wrapped_
     return grouped
 
 
-def citation_spans(report, *, require_entries=False, expand_ranges=True, wrapped_url_citations=True):
+def citation_spans(report, *, require_entries=False, expand_ranges=True, expand_mixed=True,
+                   wrapped_url_citations=True):
     blocks, _, env = layout(report, include_env=True, require_entries=require_entries)
     return [Citation(block.start+c.start, block.start+c.end, c.indices)
-            for block in blocks for c in citations_in(report[block.start:block.end], env, extended=require_entries, expand_ranges=expand_ranges,
-                wrapped_url_citations=wrapped_url_citations)]
+            for block in blocks for c in citations_in(
+                report[block.start:block.end], env, extended=require_entries,
+                expand_ranges=expand_ranges, expand_mixed=expand_mixed,
+                wrapped_url_citations=wrapped_url_citations,
+            )]
