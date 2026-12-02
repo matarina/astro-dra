@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .textutil import extract_pmid
+
 
 class JournalImpactRequest(BaseModel):
     """Look up journal impact factors for this search when the user asks for them."""
@@ -228,8 +230,13 @@ def compile_search(engine, query, concepts, plan, native_query=False):
     tag = "[Title/Abstract]" if engine == "pubmed" else ""
     clauses = []
     for group in groups:
-        terms = ['"' + term.replace('"', " ").strip() + '"' + tag
-                 for term in group if term.replace('"', " ").strip()]
+        terms = []
+        for term in group:
+            term = term.replace('"', " ").strip()
+            if not term:
+                continue
+            pmid = extract_pmid(term) if engine == "pubmed" and not term.isdecimal() else None
+            terms.append(f"{pmid}[pmid]" if pmid else f'"{term}"{tag}')
         if terms:
             clauses.append("(" + " OR ".join(terms) + ")")
     if clauses and date_clause:

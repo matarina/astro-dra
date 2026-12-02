@@ -9,6 +9,18 @@ from research_verify.synthesis_trace import source_snapshot
 from test_generation_grounding import Capture, collector, handler
 
 
+def test_pubmed_compiles_explicit_identifiers_without_reinterpreting_numbers():
+    concepts = [["foreshore erosion", "2024"],
+                ["PMID 38114474", "https://pubmed.ncbi.nlm.nih.gov/39674147/"]]
+    plan = {"publication_languages": {"codes": ["eng"]}}
+    assert compile_search("pubmed", "find these records", concepts, plan) == (
+        '("foreshore erosion"[Title/Abstract] OR "2024"[Title/Abstract]) '
+        'AND (38114474[pmid] OR 39674147[pmid]) AND eng[la]'
+    )
+    native = "foreshore erosion[tiab] OR 38114474[pmid]"
+    assert compile_search("pubmed", native, concepts, {}, True) == native
+
+
 def test_publication_language_is_independent_of_answer_language():
     quote = "articles in French or Spanish"
     plan = validate_task_plan(f"Find {quote}. Answer in Japanese.", {
