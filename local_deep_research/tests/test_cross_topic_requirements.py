@@ -41,6 +41,19 @@ def test_pubmed_compiles_explicit_identifiers_without_reinterpreting_numbers():
     assert compile_search("pubmed", native, concepts, {}, True) == native
 
 
+def test_registered_proceedings_type_survives_a_generic_web_article_label():
+    from research_verify.publication import publish_report
+
+    doi = "10.1234/meeting"
+    title = "Benchmark results"
+    record = {"DOI": doi, "title": [title], "type": "proceedings-article"}
+    source = {"index": 1, "doi": doi, "title": title, "link": f"https://doi.org/{doi}",
+              "publication_types": ["Journal Article"], "record_provenance": make_record_provenance("crossref", record)}
+    material = format_source_documents(handler(None)._create_documents([source]), "Find the publication type")
+    assert "Document type: proceedings_article\n" in material.views[1]["block"]
+    assert publish_report("The benchmark was reported at a meeting [1].", [source]).sources[0].document_type == "proceedings_article"
+
+
 def test_publication_language_is_independent_of_answer_language():
     quote = "articles in French or Spanish"
     plan = validate_task_plan(f"Find {quote}. Answer in Japanese.", {

@@ -232,6 +232,8 @@ def document_type(source: dict) -> str:
         return "preprint"
     if types == {"abstract"}:
         return "abstract"
+    if "proceedings-article" in types:
+        return "proceedings_article"
     if types & {"research-article", "original article", "clinical trial"}:
         return "research_article"
     if types & {"journal article", "journal-article"}:
