@@ -306,6 +306,7 @@ class EvidenceFetcher:
     def _resolve_archive_ids(self, source, known):
         pmid = known.get("pmid")
         record = None
+        summary_title = ""
 
         def available():
             return self.remaining > self._reserve_requests and time.monotonic() < self._read_until
@@ -346,11 +347,16 @@ class EvidenceFetcher:
             return {"pmcid": "PMC" + linked.pop()} if linked else {}
 
         def summary():
+            nonlocal summary_title
             row = eutils("esummary", {"db": "pubmed", "id": pmid}).get("result", {}).get(pmid, {})
             if str(row.get("uid")) != pmid:
                 return {}
-            ids = {item.get("idtype"): item.get("value") for item in row.get("articleids", [])}
-            return identity_fields({"doi": ids.get("doi"), "pmcid": ids.get("pmc")})
+            article_ids = {item.get("idtype"): item.get("value") for item in row.get("articleids", [])}
+            ids = identity_fields({"doi": article_ids.get("doi"), "pmcid": article_ids.get("pmc")})
+            title = row.get("title")
+            if isinstance(title, str) and not any(known[k] != ids[k] for k in known.keys() & ids.keys()):
+                summary_title = title.strip()
+            return ids
 
         def europe():
             nonlocal record
@@ -371,19 +377,19 @@ class EvidenceFetcher:
         summary_attempted = False
         if pmid:
             if lookup("ncbi_elink", elink).get("pmcid"):
-                return None
+                return None, summary_title
             # A transport failure at E-utilities makes a different host preferable.
             summary_attempted = self.events[-1]["status"] == "no_pmc_mapping"
             if summary_attempted and lookup("pubmed_esummary", summary).get("pmcid"):
-                return None
+                return None, summary_title
         if lookup("europepmc", europe).get("pmcid"):
-            return record
+            return record, summary_title
         if pmid and not summary_attempted:
             if lookup("pubmed_esummary", summary).get("pmcid"):
-                return record
+                return record, summary_title
         if known.get("pmid") or known.get("doi"):
             lookup("pmc_id_converter", converter)
-        return record
+        return record, summary_title
 
     def _lookup_pubmed_record(self, identifier):
         """Read the article identified by a PMID or by its own publisher ID."""
@@ -508,11 +514,13 @@ class EvidenceFetcher:
             self._read_until = min(total_deadline, time.monotonic() + min(6, self.seconds_left / 2))
             self._reserve_requests = min(2, self.remaining // 2)
             try:
-                record = self._resolve_archive_ids({**source, **known}, known)
+                record, summary_title = self._resolve_archive_ids({**source, **known}, known)
             finally:
                 self._reserve_requests = 0
                 self._read_until = total_deadline
             self.resolved_record = {**publisher_metadata, **(record or {}), **known}
+            if summary_title and not self.resolved_record.get("title"):
+                self.resolved_record["title"] = summary_title
         pmcid = known.get("pmcid")
         if pmcid:
             known.setdefault("pmcid", pmcid)

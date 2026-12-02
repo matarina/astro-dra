@@ -1,4 +1,5 @@
 """General markup, source aliases, notice propagation, and private tool records."""
+import json
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
@@ -173,7 +174,7 @@ def test_publisher_html_preserves_only_the_matching_articles_title(monkeypatch, 
         client.final_url = link
         return page
 
-    monkeypatch.setattr(client, "_resolve_archive_ids", lambda *_: None)
+    monkeypatch.setattr(client, "_resolve_archive_ids", lambda *_: (None, ""))
     monkeypatch.setattr(client, "read", read)
     monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
     article = client.source_article({"doi": doi, "link": link})
@@ -184,6 +185,35 @@ def test_publisher_html_preserves_only_the_matching_articles_title(monkeypatch, 
     else:
         assert article is None
         assert any(event.get("status") == "identity_mismatch" for event in client.events)
+
+
+@pytest.mark.parametrize("matching_doi", [True, False])
+def test_pubmed_summary_title_survives_unavailable_full_text(monkeypatch, matching_doi):
+    from research_verify import article_routes
+    from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
+
+    pmid = "12345"
+    doi = "10.1000/field-study"
+    title = "Air temperature measurements under tree canopies"
+    client = EvidenceFetcher(get=lambda: None, allow_browser=False)
+
+    def read(url, **kwargs):
+        if url.endswith("elink.fcgi"):
+            return json.dumps({"linksets": []})
+        if url.endswith("esummary.fcgi"):
+            return json.dumps({"result": {pmid: {
+                "uid": pmid, "title": title,
+                "articleids": [{"idtype": "doi", "value": doi if matching_doi else "10.1000/other"}],
+            }}})
+        raise TimeoutError("Source unavailable")
+
+    monkeypatch.setattr(client, "read", read)
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
+    assert client.source_article({"pmid": pmid, "doi": doi}) is None
+    metadata = from_epmc(client.resolved_record)
+    assert metadata["title"] == (title if matching_doi else "")
+    assert metadata["abstract"] == ""
+    assert metadata["record_provenance"] is None
 
 
 def test_supplement_screening_keeps_the_body_excerpt_beside_its_abstract():
