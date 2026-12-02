@@ -355,6 +355,56 @@ def test_explicit_fetch_registers_pubmed_language_only_with_a_bound_record(
     assert identity_provenance(registered).get("provider") == ("pubmed" if registered_title == title else None)
 
 
+@pytest.mark.parametrize(("declared", "redirect", "expected"), [
+    ("same_article", False, "retrieved_repository_pdf"),
+    ("same_article", True, None),
+    ("different_article", False, None),
+])
+def test_jstage_overview_reads_only_its_declared_article_pdf(monkeypatch, declared, redirect, expected):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import pdfplumber
+    from research_verify import article_routes
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    doi = "10.1000/example"
+    article_root = "https://www.jstage.jst.go.jp/article/journal/20/2/20_101"
+    pdf_url = article_root + "/_pdf"
+    other_pdf = article_root.replace("20_101", "20_102") + "/_pdf"
+    declared_pdf = pdf_url if declared == "same_article" else other_pdf
+    page = (f'<meta name="citation_doi" content="{doi}">'
+            f'<meta name="citation_pdf_url" content="{declared_pdf}">'
+            '<div id="article-overiew-abstract-wrap">The author abstract.</div>'
+            '<p>Download citation information.</p>')
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
+    page_text = SimpleNamespace(extract_text=lambda: "The original study results.")
+    monkeypatch.setattr(pdfplumber, "open", lambda _: nullcontext(SimpleNamespace(pages=[page_text])))
+    client = EvidenceFetcher(get=lambda: None, allow_browser=False, browser_interactions=False)
+    client.record = lambda _: None
+
+    def read(url, **kwargs):
+        if url == f"https://doi.org/{doi}":
+            client.final_url = article_root + "/_article/-char/ja/"
+            return page
+        raise TimeoutError("Unavailable route")
+
+    def read_bytes(url, **kwargs):
+        requested.append(url)
+        client.final_url = other_pdf if redirect else pdf_url
+        return b"%PDF-"
+
+    requested = []
+    client.read = read
+    client.read_bytes = read_bytes
+    article = client.source_article({"doi": doi, "title": "Example article"})
+    assert (article or {}).get("status") == expected
+    assert requested == ([pdf_url] if declared == "same_article" else [])
+    assert client.archive_abstract["text"] == "The author abstract."
+    if expected:
+        assert article["url"] == pdf_url
+        assert article["body"] == "The original study results."
+
+
 def test_supplement_screening_keeps_the_body_excerpt_beside_its_abstract():
     from research_verify.evidence_flow import supplement
 

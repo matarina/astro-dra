@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 import os
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from .retrieval import html_text, xml_text, academic_snippet, epmc_contributors, pace
 from .pmc_identity import article_abstract, article_text
@@ -636,6 +636,23 @@ class EvidenceFetcher:
             nonlocal preview_result
             if not self.publisher_byline:
                 self.publisher_byline = publisher_byline(page, final_url, known)
+            location = urlsplit(final_url)
+            article_path, marker, suffix = location.path.partition("/_article")
+            if (location.hostname == "www.jstage.jst.go.jp" and article_path.startswith("/article/")
+                    and marker and (not suffix or suffix.startswith("/"))):
+                from bs4 import BeautifulSoup
+
+                # This is the article overview, whose paragraphs can consist
+                # entirely of author details and navigation.
+                document = BeautifulSoup(page, "html.parser")
+                if abstract := document.select_one("#article-overiew-abstract-wrap"):
+                    if not self.archive_abstract and (summary := abstract.get_text(" ", strip=True)):
+                        self.archive_abstract = {"text": summary, "url": final_url}
+                pdf = document.select_one('meta[name="citation_pdf_url"][content]')
+                expected = location._replace(path=article_path + "/_pdf", query="", fragment="").geturl()
+                if pdf and location.scheme == "https" and urljoin(final_url, pdf["content"]) == expected:
+                    linked_views.append((expected, "publisher_declared_pdf", True))
+                return ""
             preview = publisher_preview_text(page)
             if preview is not None:
                 if preview and preview_result is None:
@@ -709,7 +726,7 @@ class EvidenceFetcher:
             if conflicts_with_article(url):
                 self.events.append({"status": "alternate_version", "version": version, "url": url})
                 continue
-            if preprint:
+            if preprint and version != "publisher_declared_pdf":
                 version = "preprint"
             key = canonical_url(url)
             if not key or key in visited:
@@ -733,7 +750,34 @@ class EvidenceFetcher:
                         self.events.append({"status": "alternate_version", "url": self.final_url,
                                             "request_url": url})
                         continue
-                    if version in {"registered_pdf", "linked_pdf"}:
+                    if version == "publisher_declared_pdf":
+                        if canonical_url(self.final_url) != key:
+                            self.events.append({"status": "identity_unverified", "url": self.final_url})
+                            continue
+                        if not raw.startswith(b"%PDF-"):
+                            continue
+                        # Some J-STAGE PDFs use Japanese CMaps that pypdf
+                        # misdecodes, even though it returns nonempty text.
+                        from io import BytesIO
+                        import pdfplumber
+                        from pdfminer.pdfexceptions import PDFException
+                        from pdfplumber.utils.exceptions import PdfminerException
+
+                        pages, size = [], 0
+                        try:
+                            with pdfplumber.open(BytesIO(raw)) as document:
+                                for pdf_page in document.pages:
+                                    part = pdf_page.extract_text() or ""
+                                    pages.append(part)
+                                    size += len(part)
+                                    if size >= 500_000:
+                                        break
+                        except (PDFException, PdfminerException):
+                            continue
+                        text = "\n\n".join(pages).strip()[:500_000]
+                        if not text:
+                            continue
+                    elif version in {"registered_pdf", "linked_pdf"}:
                         text = pdf_body(raw, first_page_matches=matches_registered_pdf)
                         if not text:
                             self.events.append({"status": "identity_unverified", "url": self.final_url})
@@ -745,7 +789,7 @@ class EvidenceFetcher:
                             "url": self.final_url,
                             "body": text,
                             "status": "retrieved_repository_pdf",
-                            "version": version,
+                            "version": ("publisher_link" if version == "publisher_declared_pdf" else version),
                             "pmcid": pmcid,
                         }
                     page = raw.decode("utf-8", errors="replace")
