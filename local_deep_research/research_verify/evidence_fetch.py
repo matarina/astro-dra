@@ -288,8 +288,13 @@ class EvidenceFetcher:
                 text = article_text(xml, record, pmid=pmid, require_body=True, section_spans=spans,
                                     include_graphic_refs=include_graphic_refs, reference_lookup=references, metadata=metadata)
                 if text:
+                    receipt = make_record_provenance(
+                        "pmc_efetch" if engine == "pubmed" else "pmc_fulltext",
+                        {**metadata["identifiers"], "title": metadata.get("title"),
+                         "journal": metadata.get("journal"), "article_type": metadata.get("article_type")},
+                    )
                     return {"url": url, "body": text[:500_000], "status": "retrieved_full_text",
-                            "pmcid": pmcid, "version": "archive", **metadata,
+                            "pmcid": pmcid, "version": "archive", **metadata, "record_provenance": receipt,
                             "references": references,
                             "sections": [dict(span, end=min(span["end"], 500_000))
                                          for span in spans if span["start"] < 500_000]}

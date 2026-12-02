@@ -177,6 +177,11 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         own_title = meta.find("{*}title-group/{*}article-title")
         if own_title is not None and (value := xml_text(own_title).strip()):
             metadata["title"] = value.replace("\n", " ")
+        if article_type := root.get("article-type"):
+            metadata["article_type"] = article_type
+        journal = root.find("{*}front/{*}journal-meta/{*}journal-title-group/{*}journal-title")
+        if journal is not None and (value := xml_text(journal).strip()):
+            metadata["journal"] = " ".join(value.split())
         if attachments := _archive_supplements(root, meta, record.get("pmcid")):
             metadata["archive_supplements"] = attachments
     abstracts = [e for e in meta if local(e) == "abstract"]

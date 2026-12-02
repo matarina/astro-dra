@@ -102,6 +102,8 @@ class RegistrationAccess:
                                 )
                                 if proof["status"] == "confirmed":
                                     additions.update(metadata)
+                                    if not source.get("journal") and (journal := result.get("journal")):
+                                        additions["journal"] = journal
                             if additions:
                                 source.update(additions)
                                 source.update(with_identity(source))

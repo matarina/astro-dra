@@ -17,6 +17,8 @@ ENDPOINTS = {
     "europepmc": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
     "pubmed": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
     "pubmed_efetch": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
+    "pmc_efetch": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
+    "pmc_fulltext": "https://www.ebi.ac.uk/europepmc/webservices/rest/",
     "crossref": "https://api.crossref.org/works/",
 }
 
@@ -71,6 +73,14 @@ def make_record_provenance(provider, record):
         if len(serial_piis) == 1 and None not in serial_piis:
             ids["serial_pii"] = serial_piis.pop()
         title, record_type, state = _title(record.get("title")), record.get("pubtype") or [], "indexed_record"
+    elif provider in {"pmc_efetch", "pmc_fulltext"}:
+        pmcid = str(record.get("pmcid") or "").upper()
+        if not re.fullmatch(r"PMC[1-9][0-9]*", pmcid):
+            return None
+        record_id, pmid, doi = pmcid, _pmid(record.get("pmid")), extract_doi(record.get("doi"))
+        title, state = _title(record.get("title")), "indexed_record"
+        if isinstance(record.get("article_type"), str):
+            record_type = [record["article_type"]]
     else:
         doi = extract_doi(record.get("DOI"))
         if not doi:
@@ -116,7 +126,7 @@ def bind_record_provenance(source, source_ids, receipt):
         return unknown
     provider = receipt.get("provider")
     endpoint = receipt.get("endpoint")
-    if not (provider in {"pubmed", "europepmc", "crossref"} and endpoint == ENDPOINTS[provider]
+    if not (provider in {"pubmed", "europepmc", "crossref", "pmc_efetch", "pmc_fulltext"} and endpoint == ENDPOINTS[provider]
             or provider == "pubmed" and endpoint == ENDPOINTS["pubmed_efetch"]):
         return unknown
     if not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get("record_sha256") or "")):

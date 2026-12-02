@@ -49,6 +49,13 @@ def _has_abstract(source):
 
 
 def _store_body(source, article):
+    if receipt := article.get("record_provenance"):
+        if (identity_provenance(source)["status"] != "conflict"
+                and bind_record_provenance(source, identity_fields(source), receipt)["status"] == "confirmed"):
+            if not source.get("record_provenance"):
+                source["record_provenance"] = receipt
+            if not source.get("journal") and (journal := article.get("journal")):
+                source["journal"] = journal
     source.update(
         fetched_content=article["body"], _body_url=article["url"],
         _body_acquisition=article["status"], _body_pmcid=article.get("pmcid"),

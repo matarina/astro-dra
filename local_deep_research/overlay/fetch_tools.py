@@ -39,7 +39,7 @@ from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
 from research_verify.record_identity import bind_record_provenance, make_record_provenance
 from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
-from research_verify.source_identity import identity_fields, source_kind, url_identifiers
+from research_verify.source_identity import identity_fields, identity_provenance, source_kind, url_identifiers
 
 from local_deep_research.utilities.js_rendering import (
     read_js_rendering_setting as _read_js_rendering_setting,
@@ -412,6 +412,14 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
                         if not updated.get(field) and not source.get(field) and (value := summary.get(key)):
                             updated[field] = value
         if article:
+            if receipt := article.get("record_provenance"):
+                record = {**source, **updated}
+                if (identity_provenance(source)["status"] != "conflict"
+                        and bind_record_provenance(record, identity_fields(record), receipt)["status"] == "confirmed"):
+                    if not record.get("record_provenance"):
+                        updated["record_provenance"] = receipt
+                    if not record.get("journal") and (journal := article.get("journal")):
+                        updated["journal"] = journal
             updated.update(
                 fetched_content=article["body"],
                 _body_url=article["url"],

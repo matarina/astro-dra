@@ -286,6 +286,50 @@ def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
     assert "Temperatures beneath\nstreet trees" in body
 
 
+@pytest.mark.parametrize("matching_title", [True, False])
+@pytest.mark.parametrize("route", ["explicit", "registration"])
+def test_pmc_journal_and_type_survive_article_fetch(monkeypatch, matching_title, route):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.registration_access import RegistrationAccess
+    from research_verify.source_identity import classify_source
+
+    url = "https://pubmed.ncbi.nlm.nih.gov/123/"
+    title = "Temperatures beneath street trees"
+    doi = "10.1000/field-study"
+    xml = f"""<article article-type="research-article"><front>
+        <journal-meta><journal-title-group><journal-title>Field Methods</journal-title>
+        </journal-title-group></journal-meta><article-meta>
+        <article-id pub-id-type="pmid">123</article-id><article-id pub-id-type="pmc">456</article-id>
+        <article-id pub-id-type="doi">{doi}</article-id>
+        <title-group><article-title>{title}</article-title></title-group>
+        </article-meta></front><body><p>Observed values.</p></body></article>"""
+    monkeypatch.setattr(EvidenceFetcher, "permit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(EvidenceFetcher, "read", lambda *args, **kwargs: xml)
+    sources = collector()
+    source = {"link": url, "pmcid": "PMC456", "doi": doi,
+              "title": title if matching_title else "A different paper"}
+    if route == "explicit":
+        index = sources.find_or_add_result(source)
+        assert "Observed values." in build_fetch_tool("full", sources).invoke({"url": url})
+    else:
+        model = SimpleNamespace(invoke=lambda _: '{"selected_source_ids":[1]}')
+        access = sources.registration_access = RegistrationAccess(sources, model, {}, "What was measured?")
+        try:
+            index = sources.find_or_add_result(source)
+            access.wait_for(index)
+        finally:
+            access.finish()
+    result = classify_source(sources.find_by_index(index))
+    assert "Observed values." in result["fetched_content"]
+    if matching_title:
+        assert result["journal"] == "Field Methods"
+        assert result["identity_status"] == "confirmed"
+        assert result["document_type"] == "research_article"
+    else:
+        assert not result.get("journal") and not result.get("record_provenance")
+
+
 @pytest.mark.parametrize(("codes", "expected"), [
     ([], None),
     (["eng"], "eng"),
