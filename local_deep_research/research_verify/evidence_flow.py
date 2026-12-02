@@ -426,6 +426,8 @@ def version_candidates(claims, sources, material):
 
 def apply_review(answer, issues, material):
     """No free-form full-report rewrite and no unquoted, missing-source repair."""
+    from .report_syntax import layout
+
     texts = visible_texts(material)
     headers = visible_headers(material)
     # Metadata lines are evidence for bibliographic aggregate claims even
@@ -537,6 +539,12 @@ def apply_review(answer, issues, material):
             if columns(statement)!=columns(replacement):
                 can_apply=False
                 issue={**issue,'format_issue':'table_shape_changed'}
+        if can_apply:
+            original_headings = sum(block.kind == 'heading_candidate' for block in layout(statement)[0])
+            replacement_headings = sum(block.kind == 'heading_candidate' for block in layout(replacement)[0])
+            if original_headings != replacement_headings:
+                can_apply = False
+                issue = {**issue, 'format_issue': 'heading_count_changed'}
         if not can_apply:
             unresolved.append(issue)
             continue
@@ -802,6 +810,8 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
     for issue in eligible:
         context = texts[int(issue['source_id'])]
         evidence_ids = issue.get('source_ids') or [issue['source_id']]
+        original_ids = cited_indices(issue['statement'])
+        replacement_ids = cited_indices(issue['replacement'])
         # Evidence quotations select a reason for review, not the full citation
         # scope of the original/proposed text. Preserve other cited material so
         # confirmation can assess retained or removed assertions against it.
@@ -810,8 +820,7 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
             + [int(issue['source_id'])]
             + [int(pair['source_id']) for pair in issue.get('evidence_sources', [])
                if isinstance(pair, dict) and str(pair.get('source_id')).isdigit()]
-            + cited_indices(issue['statement'])
-            + cited_indices(issue['replacement'])))
+            + original_ids + replacement_ids))
         source_contexts = []
         for source_id in context_ids:
             entry = {'source_id': source_id, 'metadata': headers.get(source_id, ''),
@@ -823,6 +832,7 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
         prefix = answer[:answer.index(issue['statement'])]
         headings = heading_path(prefix,len(prefix))
         candidates.append({'original':issue['statement'],'replacement':issue['replacement'],
+            'original_citation_ids':original_ids,'replacement_citation_ids':replacement_ids,
             'status':issue['status'],
             'source_metadata':headers.get(int(issue['source_id']),''),
             'source_id':issue['source_id'],'evidence_quote':issue['evidence_quote'],'source_context':context,
@@ -851,6 +861,9 @@ when the provided later text supports the same claim; a new DOI alone is insuffi
 Respect the question's date range and inclusion criteria using the supplied
 metadata; do not approve a version substitution that makes those claims invalid.
 Assess the ORIGINAL claim independently first, including its heading and scope.
+For cited text, use original_citation_ids to judge original_supported and
+replacement_citation_ids to judge replacement_supported. A record only cited
+by the replacement cannot establish that the original citation was correct.
 A correct original must not be changed merely to add qualifications or other
 analyses. For coverage_completion, the original can be correct but incomplete.
 Set completes_requested_scope true only when the replacement answers an
@@ -864,15 +877,16 @@ Return only JSON {{"decisions": [{{"candidate_index": 0,
 "needs_evidence": [indices requiring more source context]}}.
 Reject replacements that drop supported observations or qualifiers even when the remaining text is accurate.
 Use null for original_supported when the source cannot resolve it. Set
-same_analysis true only when the original and proposed evidence refer to the
-same cited analysis or experiment. When a change corrects a misnamed attribute
-of that cited study, the erroneous attribute itself does not imply a switch
-to another analysis: assess whether the remaining context identifies the same
-cited analysis. Reject evidence from a different experiment, workflow or
-dataset within the paper. Use null when this identity cannot be resolved.
-Assess placement_supported
-separately: a statement may be factually correct yet placed under the wrong
-assay or data category. Use false only when the source establishes this mismatch.
+same_analysis true only when the edit preserves the work or analysis identified
+by the original text and its heading. If a bibliography statement names a
+specific work, a correction can cite another record that actually identifies
+that work. Do not substitute facts about the wrong cited work. When correcting an
+attribute, use the remaining context to identify the original analysis. Use null
+when this identity cannot be resolved.
+For an in-place edit, assess placement_supported for the replacement in its
+existing heading and table context. If moving to a destination_heading, assess
+the original placement for this field and the replacement in its destination for
+replacement_supported. A stated mismatch must be established by the evidence.
 Empty lists are valid.
 
 Candidates:
@@ -923,12 +937,16 @@ Candidates:
             i=decision.get('candidate_index')
             if type(i) is not int or not 0<=i<len(eligible):continue
             if decision.get('replacement_supported') is not True or decision.get('same_analysis') is not True:continue
+            destination = eligible[i].get('destination_heading')
+            placement = decision.get('placement_supported')
+            if placement is False and not destination:
+                continue
             original_supported=decision.get('original_supported')
             status=eligible[i]['status']
             if (status=='version_update' or status=='contradiction' and original_supported is False
                 or status=='scope_correction' and (original_supported is False or original_supported is None)
                 or status=='coverage_completion' and decision.get('completes_requested_scope') is True
-                or bool(eligible[i].get('destination_heading')) and decision.get('placement_supported') is False):
+                or destination and placement is False):
                 approved.add(i)
         needs = obj.get('needs_evidence',[])
         if not isinstance(needs,list):needs=[]

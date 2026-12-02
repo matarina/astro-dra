@@ -136,6 +136,42 @@ def test_eligibility_checker_receives_the_requested_study_relationship(fourth_qu
         assert ledger[7]["status"] == "pending"
 
 
+@pytest.mark.parametrize("inject_heading", [True, False])
+def test_local_repair_preserves_section_boundary(inject_heading):
+    original = "The work was published in 2021 [7]."
+    report = "## Study of river fish\n\n" + original
+    quote = "The study of freshwater algae was published in 2023."
+    material = format_source_documents([SimpleNamespace(
+        page_content=quote,
+        metadata={"index": 7, "title": "Study of freshwater algae", "source": "https://example.org/algae"},
+    )])
+    replacement = "The work was published in 2023 [7]."
+    if inject_heading:
+        replacement = "## Study of freshwater algae\n" + replacement
+    issue = {"statement": original, "replacement": replacement, "status": "contradiction",
+             "source_id": 7, "evidence_quote": quote}
+    calls = []
+
+    def reply(prompt, **kwargs):
+        calls.append(prompt)
+        return json.dumps({"decisions": [
+            {"candidate_index": 0, "original_supported": False, "replacement_supported": True,
+             "same_analysis": True, "placement_supported": False},
+        ]})
+
+    result, applied, pending = confirm_repairs(
+        SimpleNamespace(_invoke_text=reply), report, [issue], material, "Question", DISABLED,
+    )
+    assert result == report
+    assert not applied and len(pending) == 1
+    if inject_heading:
+        assert not calls
+        assert pending[0]["format_issue"] == "heading_count_changed"
+    else:
+        assert len(calls) == 1
+        assert pending[0]["status"] == "repair_not_confirmed"
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.
