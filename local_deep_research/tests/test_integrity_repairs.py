@@ -360,3 +360,66 @@ def test_unscoped_search_does_not_infer_a_recency_requirement():
     method = adapter_methods("_adaptive_search")["_adaptive_search"]
     assert method(obj, "cell signaling") == (["123"], "requested_scope")
     assert calls == ["cell signaling"]
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_web_article_retains_publisher_metadata_on_both_routes(direct):
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.source_identity import identity_provenance
+
+    url = "https://example.org/journal/article"
+    html = """<html lang="en"><head>
+      <title>Journal website</title>
+      <meta name="citation_title" content="湿地调查">
+      <meta name="citation_title" content="Wetland survey">
+      <meta name="citation_journal_title" content="湿地学报">
+      <meta name="citation_publication_date" content="2025/11/20">
+      <meta name="citation_doi" content="10.1234/field-survey">
+      <meta name="citation_language" content="zh">
+      <meta name="citation_abstract" content="记录了样点的水位。">
+      </head><body><p>作者记录了样点的水位。</p></body></html>"""
+
+    class Replay(EvidenceFetcher):
+        def permit(self, engine=None, url=None):
+            assert engine == "searxng"
+
+        def read(self, endpoint, **options):
+            assert not direct and endpoint.endswith("/search")
+            return json.dumps({"results": [{"title": "Search listing", "url": url}]})
+
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            return html.encode()
+
+    source, = Replay(get=True, allow_browser=False).web("wetland survey", url=url if direct else "")
+    assert source["title"] == "湿地调查"
+    assert source["journal"] == "湿地学报"
+    assert source["pubdate"] == "2025-11-20"
+    assert source["doi"] == "10.1234/field-survey"
+    assert source["language"] == "zh"
+    assert source["abstract"] == "记录了样点的水位。"
+    assert "作者记录了样点的水位。" in source["fetched_content"]
+    assert identity_provenance(source)["status"] != "confirmed"
+
+
+def test_web_article_does_not_use_website_language_as_publication_language():
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    url = "https://example.org/journal/paper"
+
+    class Replay(EvidenceFetcher):
+        def permit(self, **options):
+            pass
+
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            return """<html lang="en"><div class="paperDetail">
+            <div class="paperDetail_tt">样地调查</div>
+            <div class="paperDetail_publicationTime">出版时间：2025-11-28</div>
+            <p>这项研究比较了两组观测。</p></div></html>""".encode()
+
+    source, = Replay(get=True, allow_browser=False).web("wetland survey", url=url)
+    assert source["title"] == "样地调查"
+    assert source["pubdate"] == "2025-11-28"
+    assert "language" not in source
+    assert "doi" not in source

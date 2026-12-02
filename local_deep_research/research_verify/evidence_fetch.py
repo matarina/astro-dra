@@ -17,7 +17,7 @@ from .retrieval import html_text, xml_text, academic_snippet, epmc_contributors,
 from .pmc_identity import article_abstract, article_text
 from .source_identity import identity_fields, identity_provenance, reconcile_identities, source_kind
 from .publisher_identity import normalized_pii, publisher_url_pii, source_piis
-from .textutil import extract_doi, normalize_title
+from .textutil import extract_doi, normalize_title, publication_date_bounds
 from .source_relations import epmc_relations
 from .record_identity import make_record_provenance
 
@@ -914,13 +914,44 @@ class EvidenceFetcher:
 
         from .original_reference import bounded_pdf_text
 
-        direct = []
-        if url:
-            host = (urlsplit(url).hostname or '').lower()
-            if urlsplit(url).scheme in {'http','https'} and (not domain or host==domain or host.endswith('.'+domain)):
+        requested_url = url
+        requested = urlsplit(requested_url)
+        host = (requested.hostname or '').lower()
+        direct_allowed = requested.scheme in {'http', 'https'} and (
+            not domain or host == domain or host.endswith('.' + domain)
+        )
+        for direct in (True, False):
+            if direct:
+                if not direct_allowed:
+                    continue
+                results = [{'link': requested_url}]
+            else:
+                search_url = str(endpoint).rstrip('/') + '/search'
+                params = {'q':query,'format':'json','categories':'general','count':2}
                 try:
-                    raw = self.read_bytes(url, limit=4_000_000)
+                    raw = json.loads(self.read(search_url, params=params, internal=True))
+                    results = [{'title':r.get('title',''),'link':r.get('url',''),'snippet':r.get('content','')}
+                               for r in raw.get('results',[])[:2]]
+                except Exception:
+                    params['format'] = 'html'
+                    soup = BeautifulSoup(self.read(search_url, params=params, internal=True), 'html.parser')
+                    results = []
+                    for item in soup.select('article.result, .result-item')[:2]:
+                        link = item.select_one('h3 a, .result-title a')
+                        if link:
+                            results.append({'title':link.get_text(' ',strip=True),'link':link.get('href',''),
+                                            'snippet':item.get_text(' ',strip=True)})
+            output = []
+            for item in results:
+                link = item['link']
+                item_host = (urlsplit(link).hostname or '').lower()
+                if domain and not (item_host == domain.lower() or item_host.endswith('.' + domain.lower())):
+                    continue
+                try:
+                    raw = self.read_bytes(link, limit=4_000_000)
+                    metadata = {}
                     title = ''
+                    title_from_article = False
                     if raw.lstrip().startswith(b'%PDF'):
                         text = bounded_pdf_text(raw)
                     else:
@@ -929,72 +960,89 @@ class EvidenceFetcher:
                             raise ValueError('Access barrier')
                         text = html_text(html)
                         head = BeautifulSoup(html, 'html.parser', parse_only=SoupStrainer(['title','meta']))
-                        citation = head.select_one('meta[name="citation_title"]')
-                        title = (citation.get('content') or '').strip() if citation else ''
+                        # Publishers may follow the original title with a translated title.
+                        for node in head.select('meta[name="citation_title"][content]'):
+                            title = html_text(node['content']).strip()
+                            if title:
+                                break
+                        if title:
+                            title_from_article = True
+                            fields = (('citation_doi', 'doi'), ('citation_journal_title', 'journal'),
+                                      ('citation_publication_date', 'pubdate'),
+                                      ('citation_language', 'language'), ('citation_abstract', 'abstract'))
+                            for name, field in fields:
+                                values = {html_text(node['content']).strip()
+                                          for node in head.select(f'meta[name="{name}"][content]')}
+                                if len(values) == 1 and (value := next(iter(values))):
+                                    metadata[field] = value
+                        elif 'paperDetail_tt' in html:
+                            detail = BeautifulSoup(html, 'html.parser',
+                                                   parse_only=SoupStrainer('div', class_='paperDetail'))
+                            titles = detail.select('.paperDetail_tt')
+                            if len(titles) == 1:
+                                title = titles[0].get_text(' ', strip=True)
+                                title_from_article = bool(title)
+                                issue_date = detail.select('.paperDetail_publicationTime')
+                                if len(issue_date) == 1:
+                                    label, _, value = issue_date[0].get_text(' ', strip=True).partition('：')
+                                    bounds = publication_date_bounds({'pubdate': value})
+                                    if label.strip() == '出版时间' and bounds and bounds[0] == bounds[1]:
+                                        metadata['pubdate'] = bounds[0]
+                                doi_row = [n.get_text(' ', strip=True).partition(':')[2].strip()
+                                           for n in detail.select('.paperDetail_doi')
+                                           if n.get_text(' ', strip=True).startswith('DOI:')]
+                                if len(doi_row) == 1 and doi_row[0]:
+                                    metadata['doi'] = doi_row[0]
+                        if value := metadata.get('doi'):
+                            doi = extract_doi(value)
+                            requested_doi = url_identifiers(link).get('doi')
+                            if doi and requested_doi and requested_doi != doi:
+                                raise ValueError('Publisher metadata DOI conflicts with the requested article')
+                            if doi:
+                                metadata['doi'] = doi
+                            else:
+                                metadata.pop('doi')
+                        if value := metadata.get('pubdate'):
+                            metadata['pubdate'] = value.replace('/', '-')
+                        if value := metadata.get('abstract'):
+                            metadata['abstract'] = value.removeprefix('null ').strip()
                         if not title and head.title:
                             title = head.title.get_text(' ', strip=True)
-                    if text:
-                        direct.append({'title':title or url,'link':url,'fetched_content':text[:100_000],
-                            'content_type':'retrieved_web_document','authority_status':'Requested primary-document candidate; origin and text supplied for verification.'})
+                    if text or metadata.get('abstract'):
+                        authority = ('Requested primary-document candidate; origin and text supplied for verification.'
+                                     if direct else
+                                     'Candidate primary documentation; verify the visible publisher and content, not the search rank.')
+                        record = {**item, **metadata, 'fetched_content': text[:100_000],
+                                  'content_type': 'retrieved_web_document', 'authority_status': authority}
+                        if direct or title_from_article:
+                            record['title'] = title or link
+                        output.append(record)
                 except Exception:
-                    pass
-                if not direct and not domain:
-                    identifiers = url_identifiers(url)
-                    providers = ['europepmc'] if identifiers else []
-                    if identifiers.get('pmid') and host == 'pubmed.ncbi.nlm.nih.gov':
-                        providers.insert(0, 'pubmed')
-                    elif identifiers.get('doi'):
-                        providers.append('pubmed')
-                    for provider in providers:
-                        try:
-                            if provider == 'europepmc':
-                                record = self.record(identifiers)
-                                if record and record.get('abstractText'):
-                                    return [from_epmc(record)]
-                            else:
-                                record = self._lookup_pubmed_record(identifiers.get('doi') or identifiers['pmid'])
-                                if record and record['abstract'] and record['title']:
-                                    source = {**record, 'link': record['abstract_url'], 'content_type': 'abstract'}
-                                    source['snippet'] = academic_snippet(source, record['abstract'])
-                                    return [source]
-                        except (OSError, ValueError, ET.ParseError):
-                            continue
-        if direct:return direct
-        url = str(endpoint).rstrip('/') + '/search'
-        params = {'q':query,'format':'json','categories':'general','count':2}
-        try:
-            raw = json.loads(self.read(url, params=params, internal=True))
-            results = [{'title':r.get('title',''),'link':r.get('url',''),'snippet':r.get('content','')}
-                       for r in raw.get('results',[])[:2]]
-        except Exception:
-            params['format'] = 'html'
-            soup = BeautifulSoup(self.read(url, params=params, internal=True), 'html.parser')
-            results = []
-            for item in soup.select('article.result, .result-item')[:2]:
-                link = item.select_one('h3 a, .result-title a')
-                if link:
-                    results.append({'title':link.get_text(' ',strip=True),'link':link.get('href',''),
-                                    'snippet':item.get_text(' ',strip=True)})
-        output = []
-        for item in results[:2]:
-            host = (urlsplit(item.get('link') or '').hostname or '').lower()
-            if domain and not (host == domain.lower() or host.endswith('.' + domain.lower())):
-                continue
-            try:
-                raw = self.read_bytes(item['link'], limit=4_000_000)
-                if raw.lstrip().startswith(b'%PDF'):
-                    text = bounded_pdf_text(raw)
-                else:
-                    html = raw.decode('utf-8', errors='replace')
-                    if observed_access_barrier(html) in {'human_verification', 'cookie_required'}:
+                    continue
+            if output or not direct:
+                return output
+            if not domain:
+                identifiers = url_identifiers(requested_url)
+                providers = ['europepmc'] if identifiers else []
+                if identifiers.get('pmid') and host == 'pubmed.ncbi.nlm.nih.gov':
+                    providers.insert(0, 'pubmed')
+                elif identifiers.get('doi'):
+                    providers.append('pubmed')
+                for provider in providers:
+                    try:
+                        if provider == 'europepmc':
+                            record = self.record(identifiers)
+                            if record and record.get('abstractText'):
+                                return [from_epmc(record)]
+                        else:
+                            record = self._lookup_pubmed_record(identifiers.get('doi') or identifiers['pmid'])
+                            if record and record['abstract'] and record['title']:
+                                source = {**record, 'link': record['abstract_url'], 'content_type': 'abstract'}
+                                source['snippet'] = academic_snippet(source, record['abstract'])
+                                return [source]
+                    except (OSError, ValueError, ET.ParseError):
                         continue
-                    text = html_text(html)
-            except Exception:
-                continue
-            if text:
-                output.append({**item, 'fetched_content':text[:100_000], 'content_type':'retrieved_web_document',
-                    'authority_status':'Candidate primary documentation; verify the visible publisher and content, not the search rank.'})
-        return output
+        return []
 
 
 def from_epmc(record):
