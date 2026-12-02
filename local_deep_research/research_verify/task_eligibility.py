@@ -90,6 +90,13 @@ protocol, review or secondary analysis can be eligible when requested.
 Authors citing another study does not verify use in this study. Leave unknown
 if absence from a supplied excerpt is the only evidence. Additional requested
 report fields should be checked later and do not determine eligibility.
+When a criterion specifies a publication kind or status, check that part independently from
+what the study did. A method quotation cannot establish publication status. Cite the exact
+bibliographic metadata or other supplied publication evidence for this version, including
+when its status contradicts the requirement. Database indexing and journal issue metadata
+alone do not establish peer review. Where this publication requirement is unresolved, use
+unknown. Where the request allows preprints or leaves publication type open, do not add a
+publication restriction.
 Return only JSON {{"checks": [{{"source_id": 1, "criterion_id": 1,
 "status": "supported", "quotes": ["first exact span", "second exact span"]}}]}}.
 
