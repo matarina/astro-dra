@@ -235,13 +235,15 @@ def test_task_plan_separates_report_year_and_compiles_each_database():
     assert "pilot cohort" not in pm + epmc
 
 
-def test_europepmc_pmid_resolves_to_pmc_before_xml_fetch():
+def test_europepmc_pmid_resolves_to_ncbis_pmc_xml_route():
     client = EvidenceFetcher(get=lambda *args, **kw: None)
     urls = []
     client.record = lambda source: {"pmid": "123", "pmcid": "PMC456", "doi": "10.1000/xyz"}
 
     def read(url, **kwargs):
         urls.append(url)
+        if "elink.fcgi" in url:
+            raise TimeoutError("ELink offline")
         return """<article><front><article-meta>
         <article-id pub-id-type="pmid">123</article-id>
         <article-id pub-id-type="pmc">456</article-id>
@@ -252,7 +254,7 @@ def test_europepmc_pmid_resolves_to_pmc_before_xml_fetch():
     client.read = read
     result = client.source_article({"pmid": "123"})
     assert "Both workflows used 12 samples." in result["body"]
-    assert len(urls) == 1 and urls[0].endswith("/PMC456/fullTextXML")
+    assert len(urls) == 2 and "elink.fcgi" in urls[0] and "efetch.fcgi?db=pmc&id=456" in urls[1]
 
 
 def test_wrong_publisher_identity_never_attaches_body():
@@ -354,18 +356,26 @@ def test_source_bound_publisher_link_uses_pubmed_locator_after_doi_timeout():
     client.record = lambda _: {"pmid": "42810340", "doi": source["doi"]}
 
     def read(url, **kwargs):
+        if "esearch.fcgi" in url:
+            return '{"esearchresult":{"idlist":[]}}'
+        if "elink.fcgi" in url:
+            return '{"linksets":[]}'
+        if "esummary.fcgi" in url:
+            return '{"result":{}}'
         calls.append(url)
         if "pubmed.ncbi" in url:
             return f'<a class="link-item dialog-focus" href="{correct}">Publisher</a>'
         if "doi.org" in url:
             raise TimeoutError("temporary")
+        if "idconv" in url or "api.openalex.org" in url:
+            return "{}"
         assert url == correct
         return f'<meta name="citation_doi" content="{source["doi"]}"><p>Study methods.</p>'
 
     client.read = read
     article = client.source_article(source)
     assert article["url"] == correct and article["body"] == "Study methods."
-    assert wrong not in calls and len(calls) == 3
+    assert wrong not in calls and calls.count(correct) == 1
 
 
 def test_rate_limit_retry_uses_remaining_evidence_budget(monkeypatch):
@@ -397,13 +407,13 @@ def test_rate_limit_retry_uses_remaining_evidence_budget(monkeypatch):
     assert [event["status"] for event in client.events] == ["rate_limited", "retrieved"]
 
 
-def test_confirmed_pmc_page_is_used_when_europepmc_xml_times_out():
+def test_confirmed_pmc_page_is_used_when_both_archive_xml_routes_fail():
     client = EvidenceFetcher(get=lambda *args, **kw: None)
     calls = []
 
     def read(url, **kwargs):
         calls.append(url)
-        if "europepmc" in url:
+        if "fullTextXML" in url or "efetch.fcgi" in url:
             raise TimeoutError("request timed out")
         return ('<link rel="canonical" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC456/">'
                 '<meta name="citation_doi" content="10.1000/xyz">'
@@ -411,8 +421,9 @@ def test_confirmed_pmc_page_is_used_when_europepmc_xml_times_out():
 
     client.read = read
     article = client.source_article({"doi": "10.1000/xyz", "pmcid": "PMC456"})
-    assert calls[0].endswith("/PMC456/fullTextXML")
-    assert calls[1] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC456/"
+    assert "efetch.fcgi?db=pmc&id=456" in calls[0]
+    assert calls[1].endswith("/PMC456/fullTextXML")
+    assert calls[2] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC456/"
     assert article["body"] == "Original spatial experiment."
 
 
@@ -459,9 +470,15 @@ def test_live_milestones_name_direct_source_and_pending_delegation():
 
 
 
-def test_publisher_challenge_page_is_unverified_without_inventing_a_mismatch():
-    client = EvidenceFetcher(get=lambda *args, **kw: None)
+def test_publisher_challenge_page_is_unverified_without_inventing_a_mismatch(monkeypatch):
+    from research_verify import public_browser
+
+    monkeypatch.setenv("DRA_PUBLIC_BROWSER_SOCKET", "/tmp/browser-test.sock")
+    monkeypatch.setattr(public_browser, "fetch_page", lambda *args, **kwargs: pytest.fail("Challenge was sent to the browser"))
+    client = EvidenceFetcher(get=lambda *args, **kw: None, browser_interactions=False)
     client.record = lambda _: None
-    client.read = lambda *args, **kwargs: "<p>Checking your browser</p>"
+    client.read = lambda *args, **kwargs: "<title>Checking your browser</title>"
     assert client.source_article({"doi": "10.1000/xyz"}) is None
-    assert client.events[-1]["status"] == "identity_unverified"
+    assert [event["status"] for event in client.events][-2:] == [
+        "access_challenge", "publisher_browser_candidate",
+    ]
