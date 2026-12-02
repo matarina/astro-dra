@@ -330,12 +330,12 @@ def _prepare_quick_publication(results, content, accumulated_sources, model):
     """Keep the synthesis sources paired with the answer, independently of optional QC."""
     final = results.get("final_report")
     audit = _trusted_final_report(final, content)
+    body_sha256 = hashlib.sha256(content.encode()).hexdigest()
     if audit is not None:
-        return content, audit, final["sources_for_publication"]
-
-    if (isinstance(final, dict) and final.get("content") == content
+        sources = final["sources_for_publication"]
+    elif (isinstance(final, dict) and final.get("content") == content
             and isinstance(final.get("sources_for_publication"), list)
-            and final.get("content_sha256") == hashlib.sha256(content.encode()).hexdigest()):
+            and final.get("content_sha256") == body_sha256):
         # The strategy also returns the underlying records, including full evidence
         # for an optional fresh audit and metadata used by the sources view.
         records = results.get("search_results")
@@ -349,7 +349,16 @@ def _prepare_quick_publication(results, content, accumulated_sources, model):
                         sources.extend(extract_links_from_search_results(records))
                     except Exception:
                         logger.exception("Error processing search results/links")
-    content, audit = _ground_report_content(content, sources, model)
+    if audit is None:
+        content, audit = _ground_report_content(content, sources, model)
+    if isinstance(final, dict) and final.get("content_sha256") == body_sha256:
+        receipt = final.get("native_review")
+        if isinstance(receipt, dict):
+            audit = {**audit, "native_review": {
+                **receipt,
+                "matches_body_before_formatting": receipt.get("synthesis_body_sha256")
+                == hashlib.sha256(content.encode()).hexdigest(),
+            }}
     return content, audit, sources
 
 

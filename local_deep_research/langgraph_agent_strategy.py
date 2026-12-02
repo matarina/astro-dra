@@ -2533,6 +2533,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
 
         synthesized_content = final_answer
         synthesis_error = None
+        native_review = None
         documents: list = []
 
         deadline = getattr(self, "_run_deadline", None)
@@ -2561,6 +2562,28 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                     raise IncompleteSynthesisError("Citation writer produced no report")
                 synthesized_content = content
                 documents = citation_result.get("documents", [])
+                receipt = citation_result.get("evidence_review") or {}
+                grounding_review = (citation_result.get("evidence_grounding") or {}).get("review") or {}
+                if receipt or grounding_review:
+                    native_review = {
+                        "synthesis_body_sha256": hashlib.sha256(content.encode()).hexdigest(),
+                        "claim_id_scope": "synthesis_review_batch",
+                        "status": receipt.get("status", grounding_review.get("status")),
+                        "failure_reasons": grounding_review.get("failure_reasons", []),
+                        "parts": [
+                            {
+                                "applied_count": len(part.get("applied", [])),
+                                "unresolved": [
+                                    {key: issue[key] for key in (
+                                        "status", "claim_id", "claim_ids", "group",
+                                        "source_id", "statement", "reason",
+                                    ) if key in issue}
+                                    for issue in part.get("unresolved", [])
+                                ],
+                            }
+                            for part in receipt.get("parts", [])
+                        ],
+                    }
                 if citation_result.get("synthesis_error"):
                     synthesis_error = INCOMPLETE_SYNTHESIS_MESSAGE
             except ResearchTerminatedException:
@@ -2643,6 +2666,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                 "research_spec": research_spec.as_dict(),
                 "field_evidence_preparation": field_evidence_preparation,
                 "source_recovery": source_recovery,
+                **({"native_review": native_review} if native_review else {}),
             },
             "sources": list(dict.fromkeys([
                 *self.collector.sources,

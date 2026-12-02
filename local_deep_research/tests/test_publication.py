@@ -407,3 +407,56 @@ def test_web_compaction_uses_identifiers_from_bound_registry_receipts(verified):
     assert rendered == ("Found [1]. Confirmed [1]." if verified else "Found [1]. Confirmed [2].")
     if verified:
         assert displayed[0]["doi"] == doi
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monkeypatch):
+    from hashlib import sha256
+    from local_deep_research.advanced_search_system.strategies.langgraph_agent_strategy import (
+        LangGraphAgentStrategy, SearchResultsCollector,
+    )
+    from local_deep_research.web.services import research_service
+
+    document = source(7)
+    sources = [document]
+    collector = SearchResultsCollector(all_links=sources)
+    collector._results.append(document)
+    native = {"parts": [
+        {"applied": [], "unresolved": [{"status": "review_unavailable", "group": 1, "claim_ids": [0]}]},
+        {"applied": [{"statement": "A prior wording"}], "unresolved": [
+            {"status": "insufficient_evidence", "claim_id": 4, "reason": "No scoped passage"},
+        ]},
+    ], "status": "review_incomplete"}
+    writer = SimpleNamespace(analyze_followup=lambda *_, **__: {
+        "content": BODY, "evidence_review": native,
+        "evidence_grounding": {"review": {"failure_reasons": ["review_unavailable", "insufficient_evidence"]}},
+    })
+    state = SimpleNamespace(
+        collector=collector, all_links_of_system=sources, citation_handler=writer,
+        get_setting=lambda key, default=None: default, _attach_doi_verification=lambda _: None,
+        _attach_constraint_match=lambda *_: None, _format_citations=lambda text, _: text,
+        _update_progress=lambda *_: None, _attach_citation_qc=lambda text, _: (text, []),
+    )
+    monkeypatch.setattr(research_service, "_ground_report_content", lambda content, *_: (
+        content, {"status": "disabled"},
+    ))
+    result = LangGraphAgentStrategy._finalize(state, "Question", BODY, 1, 0, [])
+    content = BODY + "\nA new section." if stale else BODY
+    returned, audit, _ = research_service._prepare_quick_publication(result, content, sources, None)
+
+    assert returned == content
+    assert audit["status"] == "disabled"
+    if stale:
+        assert "native_review" not in audit
+    else:
+        assert audit["native_review"] == {
+            "synthesis_body_sha256": sha256(BODY.encode()).hexdigest(),
+            "claim_id_scope": "synthesis_review_batch",
+            "status": "review_incomplete",
+            "failure_reasons": ["review_unavailable", "insufficient_evidence"],
+            "parts": [
+                {"applied_count": 0, "unresolved": native["parts"][0]["unresolved"]},
+                {"applied_count": 1, "unresolved": native["parts"][1]["unresolved"]},
+            ],
+            "matches_body_before_formatting": True,
+        }
