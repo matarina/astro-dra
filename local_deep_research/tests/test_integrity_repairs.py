@@ -202,6 +202,50 @@ def test_compaction_keeps_an_already_read_source_when_its_formatted_block_overfl
     assert len(material) <= 8900
 
 
+def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):
+    from datetime import UTC, datetime
+
+    from research_verify import task_plan
+    from research_verify.task_eligibility import assess_eligibility, eligibility_lists
+    from research_verify.task_plan import compile_search, validate_task_plan
+
+    today = datetime(2024, 2, 29, tzinfo=UTC)
+    monkeypatch.setattr(task_plan, "datetime", SimpleNamespace(now=lambda tz: today))
+    request = "Find evaluated interventions published in the past two years."
+    plan = validate_task_plan(request, {
+        "publication_years": {"rolling_years": 2, "user_quote": "the past two years"},
+    })
+    assert plan["publication_years"] == {
+        "start": 2022, "end": 2024, "user_quote": "the past two years",
+        "start_date": "2022-02-28", "end_date": "2024-02-29",
+    }
+    assert "2022/02/28[dp]:2024/02/29[dp]" in compile_search("pubmed", "intervention", None, plan)
+    assert "FIRST_PDATE:[2022-02-28 TO 2024-02-29]" in compile_search(
+        "europepmc", "intervention", None, plan
+    )
+
+    records = [
+        {"index": 1, "pubdate": "2022-02-27"},
+        {"index": 2, "pubdate": "2022-02-28"},
+        {"index": 3, "pubdate": "2022-02"},
+    ]
+    ledger = assess_eligibility(None, plan, [], records, SimpleNamespace(record=lambda *args: None), {1, 2, 3})
+    assert eligibility_lists(ledger, records) == ([2], [3])
+
+
+def test_exact_dates_do_not_require_duplicate_calendar_years():
+    from research_verify.task_plan import compile_search, validate_task_plan
+
+    date_quote = "published from 1 June 2018 through 1 March 2020"
+    plan = validate_task_plan("Find meta-analyses " + date_quote, {"publication_years": {
+        "start_date": "2018-06-01", "end_date": "2020-03-01", "user_quote": date_quote,
+    }})
+    assert plan["publication_years"]["start"] == 2018
+    assert plan["publication_years"]["end"] == 2020
+    assert plan["publication_years"]["end_date"] == "2020-03-01"
+    assert "2020/03/01[dp]" in compile_search("pubmed", "meta-analysis", None, plan)
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.

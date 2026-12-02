@@ -1,8 +1,9 @@
 """One user-grounded task contract shared by research stages."""
 
+from calendar import monthrange
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date
+from datetime import UTC, date, datetime
 import json
 from typing import Literal
 
@@ -55,9 +56,10 @@ Copy each user_quote as one contiguous excerpt from the user message.
 - requirements: [{requirement, user_quote, status}] for deliverable instructions
   such as the number of papers, representative examples, or report format.
   Use status explicit or ambiguous.
-- publication_years: {start, end, user_quote} for whole calendar years. For
-  rolling windows or exact dates, also supply inclusive ISO start_date and
-  end_date (YYYY-MM-DD) using today's date for relative periods.
+- publication_years: For a rolling number of years, use {rolling_years, user_quote}.
+  The tool calculates the dates. For calendar years use {start, end, user_quote}.
+  For exact dates use {start_date, end_date, user_quote} with inclusive YYYY-MM-DD bounds.
+  Put publication limits only here or in report_publication_years.
 - report_publication_years: same fields if report dates differ from search dates.
 Use the search tool's own concepts argument for synonyms. Keep report fields
 out of the database query unless useful search terms."""
@@ -77,14 +79,27 @@ def validate_task_plan(query, value):
     for key in ("publication_years", "report_publication_years"):
         if years := _grounded(value.get(key), query):
             start, end = years.get("start"), years.get("end")
-            if type(start) is int and type(end) is int and 1000 <= start <= end <= 9999:
-                result[key] = {"start": start, "end": end, "user_quote": years["user_quote"]}
+            lower = upper = None
+            rolling = years.get("rolling_years")
+            if type(rolling) is int and rolling > 0:
+                today = datetime.now(UTC).date()
+                first_year = today.year - rolling
+                if first_year >= 1000:
+                    day = min(today.day, monthrange(first_year, today.month)[1])
+                    start, end = first_year, today.year
+                    lower, upper = today.replace(year=start, day=day), today
+            if lower is None:
                 try:
                     lower = date.fromisoformat(years.get("start_date", ""))
                     upper = date.fromisoformat(years.get("end_date", ""))
                 except (TypeError, ValueError):
-                    continue
-                if lower <= upper and (lower.year, upper.year) == (start, end):
+                    pass
+            if lower and upper and lower <= upper:
+                start = lower.year if start is None else start
+                end = upper.year if end is None else end
+            if type(start) is int and type(end) is int and 1000 <= start <= end <= 9999:
+                result[key] = {"start": start, "end": end, "user_quote": years["user_quote"]}
+                if lower and upper and lower <= upper and (lower.year, upper.year) == (start, end):
                     result[key].update(start_date=lower.isoformat(), end_date=upper.isoformat())
     comparison = _grounded(value.get("journal_metric_comparison"), query)
     if comparison:
