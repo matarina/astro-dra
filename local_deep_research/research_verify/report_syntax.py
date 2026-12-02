@@ -176,7 +176,7 @@ def layout(report, *, include_env=False, require_entries=False):
     return (blocks, sections, env) if include_env else (blocks, sections)
 
 
-def inline_coordinates(text, env=None):
+def inline_coordinates(text, env=None, *, wrapped_url_citations=True):
     """Protected inline syntax/URLs and numeric links in original coordinates."""
     md = _parser()
     record = {"protected": [], "linked": []}
@@ -184,6 +184,20 @@ def inline_coordinates(text, env=None):
     md.inline.parse(text, md, {**(env or {}), "_report_coordinates": record}, [])
     for match in _URL.finditer(text):
         end = match.end()
+        if wrapped_url_citations and match.start():
+            opening = text[match.start() - 1]
+            closing = {"(": ")", "（": "）"}.get(opening)
+            if closing:
+                depth = 1
+                for index in range(match.start(), end):
+                    char = text[index]
+                    if char == opening:
+                        depth += 1
+                    elif char == closing:
+                        depth -= 1
+                        if depth == 0:
+                            end = index
+                            break
         while end > match.start() and text[end-1] in ".,;!?。！？":
             end -= 1
         record["protected"].append((match.start(), end))
@@ -193,8 +207,8 @@ def inline_coordinates(text, env=None):
 _EXTENDED_NUMERIC_LABEL = re.compile(NUMERIC_LABEL.pattern.replace(r"\s*,\s*", r"\s*[,，]\s*"))
 
 
-def citations_in(text, env=None, *, extended=False, expand_ranges=True):
-    record = inline_coordinates(text, env)
+def citations_in(text, env=None, *, extended=False, expand_ranges=True, wrapped_url_citations=True):
+    record = inline_coordinates(text, env, wrapped_url_citations=wrapped_url_citations)
     result = list(record["linked"])
     labels = _EXTENDED_NUMERIC_LABEL if extended else NUMERIC_LABEL
     for match in labels.finditer(text):
@@ -221,7 +235,8 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True):
     return grouped
 
 
-def citation_spans(report, *, require_entries=False, expand_ranges=True):
+def citation_spans(report, *, require_entries=False, expand_ranges=True, wrapped_url_citations=True):
     blocks, _, env = layout(report, include_env=True, require_entries=require_entries)
     return [Citation(block.start+c.start, block.start+c.end, c.indices)
-            for block in blocks for c in citations_in(report[block.start:block.end], env, extended=require_entries, expand_ranges=expand_ranges)]
+            for block in blocks for c in citations_in(report[block.start:block.end], env, extended=require_entries, expand_ranges=expand_ranges,
+                wrapped_url_citations=wrapped_url_citations)]

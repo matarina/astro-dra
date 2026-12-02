@@ -30,6 +30,28 @@ class Judge:
 def published(model=None):
     return publish_report(BODY, [source()], model)
 
+
+@pytest.mark.parametrize("prose", [
+    "Database (https://example.org/archive_(final))[7].",
+    "数据表（https://example.org/archive）。[7]",
+    "数据表（https://example.org/archive）；[7]",
+])
+def test_publication_links_citations_after_wrapped_bare_urls(prose):
+    from research_verify.publication import _publish_report
+
+    body = prose + "\n\nLiteral URL https://example.org/item[7]."
+    publication = publish_report(body, [source()])
+    assert publication.content == (
+        prose.replace("[7]", "[[1]](https://doi.org/10.1234/test)")
+        + "\n\nLiteral URL https://example.org/item[7]."
+    )
+    assert validate_publication(publication.content, publication.metadata()) == publication
+
+    old = _publish_report(body, [source()], _schema_version="2.3")
+    assert old.content == body
+    assert validate_publication(old.content, old.metadata()) == old
+
+
 @pytest.mark.parametrize("verdict", ["supported", "partial", "unsupported", "unverifiable"])
 def test_every_advisory_verdict_preserves_all_report_content(verdict):
     model = Judge(verdict)
