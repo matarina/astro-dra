@@ -2692,6 +2692,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             from research_verify import get_config
             from research_verify.doi_validator import DoiValidator, badge_for
             from research_verify.http_client import HttpClient
+            from research_verify.source_identity import identity_provenance
         except Exception as exc:  # package not shipped
             logger.warning(f"research_verify import failed: {exc}")
             return
@@ -2719,6 +2720,11 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                 continue
             src["_verify"] = vr.model_dump()
             src["_verify_badge"] = badge_for(vr)
+            record = vr.record_provenance or {}
+            if not (src.get("title") or src.get("name")) and (title := record.get("title")):
+                proof = identity_provenance(src)
+                if proof["status"] == "confirmed" and proof.get("record_sha256") == record.get("record_sha256"):
+                    src["title"] = title
         logger.info("doi_validation: completed {} of {} source checks", len(results), len(sources))
 
     def _attach_constraint_match(

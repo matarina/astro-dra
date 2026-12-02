@@ -506,7 +506,10 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         elif view_kind == 'review_abstract_only':
             evidence_type = 'abstract'
         elif view_kind == 'metadata_only':
-            evidence_type = 'metadata only; no source text supplied'
+            if meta.get("identity_status") in {"candidate", "conflict"} and (meta.get("doi") or meta.get("pmid")):
+                evidence_type = 'unverified bibliographic lead; no confirmed record or source text supplied'
+            else:
+                evidence_type = 'metadata only; no source text supplied'
         elif view_kind == 'complete_acquired_text':
             evidence_type = 'complete acquired text supplied; published-paper completeness unconfirmed'
         elif view_kind == 'abstract_with_excerpts':

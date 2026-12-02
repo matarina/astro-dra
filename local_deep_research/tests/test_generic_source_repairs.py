@@ -311,6 +311,84 @@ def test_notice_metadata_from_both_engines_is_explicit_not_title_guessed():
     assert 'https://pubmed.ncbi.nlm.nih.gov/200/' in academic_snippet({'related_articles': relationships}, 'Abstract')
 
 
+def test_bare_identifier_verification_uses_one_record_that_can_bind_pmid_and_doi():
+    import asyncio
+    from research_verify.doi_validator import DoiValidator
+    from research_verify.http_client import HttpResult
+    from research_verify.source_identity import identity_provenance
+
+    pmid, doi = "12345", "10.1000/field-study"
+    calls = []
+
+    async def get(url, *, params):
+        calls.append(url)
+        if "esummary" in url:
+            return HttpResult(200, {"result": {pmid: {
+                "uid": pmid, "title": "Field study",
+                "articleids": [{"idtype": "doi", "value": doi}],
+            }}}, "")
+        return HttpResult(200, {"message": {"DOI": doi, "title": "Field study"}}, "")
+
+    source = {"pmid": pmid, "doi": doi}
+    result = asyncio.run(DoiValidator(SimpleNamespace(get=get)).verify(source))
+
+    assert len(calls) == 1
+    assert identity_provenance({**source, "_verify": result.model_dump()})["status"] == "confirmed"
+    assert identity_provenance({**source, "doi": "10.1000/unbound",
+                               "_verify": result.model_dump()})["status"] == "conflict"
+
+
+def test_identifier_verification_carries_a_bound_missing_title(monkeypatch):
+    import asyncio
+    from local_deep_research.advanced_search_system.strategies.langgraph_agent_strategy import LangGraphAgentStrategy
+    from research_verify.doi_validator import DoiValidator
+    from research_verify.models import VerifyResult
+    from research_verify.record_identity import make_record_provenance
+
+    lookup = {
+        1: ("10.1000/one", None, "A paper with a recovered title"),
+        2: ("10.1000/two", "Retained title", "A conflicting title"),
+        3: ("10.1000/three", None, "A paper at a different DOI"),
+    }
+    sources = collector()
+    rows = [{"index": str(idx), "doi": doi, "link": f"https://doi.org/{doi}", "title": title}
+            for idx, (doi, title, _) in lookup.items()]
+    sources.add_results(rows)
+
+    async def verify(self, sources, *, timeout):
+        return {idx: VerifyResult(doi=doi, verified=True, record_provenance=make_record_provenance(
+            "crossref", {"DOI": "10.1000/unbound" if idx == 3 else doi, "title": title}))
+                for idx, (doi, _, title) in lookup.items()}
+
+    monkeypatch.setattr(DoiValidator, "verify_many", verify)
+    subject = SimpleNamespace(collector=sources, _run_async=asyncio.run)
+    LangGraphAgentStrategy._attach_doi_verification(subject, rows)
+
+    assert sources.find_by_index(1)["title"] == lookup[1][2]
+    assert sources.find_by_index(2)["title"] == lookup[2][1]
+    assert sources.find_by_index(3)["title"] is None
+
+
+def test_writer_distinguishes_a_bare_identifier_from_confirmed_metadata():
+    from research_verify.record_identity import make_record_provenance
+
+    doi = "10.1000/confirmed-study"
+    title = "A study of temperatures in urban parks"
+    sources = [
+        {"index": 1, "link": "https://doi.org/10.1000/unresolved-study"},
+        {"index": 2, "link": f"https://doi.org/{doi}", "title": title,
+         "record_provenance": make_record_provenance("crossref", {"DOI": doi, "title": title})},
+    ]
+    # The ordinary collector has populated the identifier from each DOI link.
+    sources[0]["doi"] = "10.1000/unresolved-study"
+    sources[1]["doi"] = doi
+    documents = handler(SimpleNamespace())._create_documents(sources)
+    rendered = format_source_documents(documents, "How were temperatures measured?")
+    lead, confirmed = rendered.split("[2]\n", 1)
+    assert "unverified bibliographic lead; no confirmed record or source text supplied" in lead
+    assert "metadata only; no source text supplied" in confirmed
+
+
 def test_notice_stays_with_selected_article_even_when_not_selected_itself():
     sources = [{'index': 9, 'title': 'Original', 'pmid': '100', 'link': 'https://pubmed.ncbi.nlm.nih.gov/100/',
                 'abstract': 'Relevant original abstract. ' * 40,

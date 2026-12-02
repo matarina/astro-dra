@@ -90,10 +90,12 @@ class DoiValidator:
         )
         result = VerifyResult(doi=doi, pmid=pmid, verified_at=now_iso())
 
-        if doi:
-            await self._verify_crossref(doi, source, result)
-        elif pmid:
+        # For a bare record, recover its title from a provider that can bind
+        # both supplied identifiers. Crossref usually returns only the DOI.
+        if pmid and (not doi or not first_nonempty(source, ("title", "name"))):
             await self._verify_pubmed(pmid, source, result)
+        elif doi:
+            await self._verify_crossref(doi, source, result)
         else:
             # No identifier -- fall back to whether the link points somewhere
             # that could resolve, but do not claim existence.
