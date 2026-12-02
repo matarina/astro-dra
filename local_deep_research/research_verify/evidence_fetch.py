@@ -869,7 +869,17 @@ class EvidenceFetcher:
             except (OSError, ValueError, ET.ParseError):
                 indexed = None
             if indexed and indexed["abstract"] and matches_article(identity_fields(indexed)):
-                self.archive_abstract = {"text": indexed["abstract"], "url": indexed["abstract_url"]}
+                provenance = make_record_provenance("pubmed_efetch", {
+                    "uid": indexed["pmid"], "title": indexed["title"],
+                    "doi": indexed.get("doi"), "lang": indexed["language"],
+                    "pubtype": indexed["publication_types"],
+                    "articleids": ([{"idtype": "pmc", "value": indexed["pmcid"]}]
+                                   if indexed.get("pmcid") else []),
+                })
+                self.archive_abstract = {
+                    "text": indexed["abstract"], "url": indexed["abstract_url"],
+                    "language": indexed["language"], "record_provenance": provenance,
+                }
                 self.events.append({"provider": "pubmed", "status": "abstract_retrieved",
                                     "pmid": known["pmid"]})
         return preview_result

@@ -16,6 +16,7 @@ from .textutil import extract_doi, normalize_title
 ENDPOINTS = {
     "europepmc": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
     "pubmed": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
+    "pubmed_efetch": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
     "crossref": "https://api.crossref.org/works/",
 }
 
@@ -51,7 +52,7 @@ def make_record_provenance(provider, record):
         title = _title(record.get("title"))
         record_type = (record.get("pubTypeList") or {}).get("pubType") or []
         state = "preprint" if record_source == "PPR" else "indexed_record"
-    elif provider == "pubmed":
+    elif provider in {"pubmed", "pubmed_efetch"}:
         record_id = _pmid(record.get("uid"))
         if not record_id or record.get("error"):
             return None
@@ -95,7 +96,8 @@ def make_record_provenance(provider, record):
         record_type = [record_type]
     if any(str(t).casefold() in {"preprint", "prepublication"} for t in record_type):
         state = "preprint"
-    return {"schema_version": "api-record-1", "provider": provider,
+    return {"schema_version": "api-record-1",
+            "provider": "pubmed" if provider == "pubmed_efetch" else provider,
             "endpoint": ENDPOINTS[provider], "record_id": record_id,
             "record_source": record_source, "identifiers": ids, "title": title,
             "record_types": record_type, "record_state": state,
@@ -109,7 +111,9 @@ def bind_record_provenance(source, source_ids, receipt):
     if not isinstance(receipt, dict) or receipt.get("schema_version") != "api-record-1":
         return unknown
     provider = receipt.get("provider")
-    if provider not in ENDPOINTS or receipt.get("endpoint") != ENDPOINTS[provider]:
+    endpoint = receipt.get("endpoint")
+    if not (provider in {"pubmed", "europepmc", "crossref"} and endpoint == ENDPOINTS[provider]
+            or provider == "pubmed" and endpoint == ENDPOINTS["pubmed_efetch"]):
         return unknown
     if not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get("record_sha256") or "")):
         return unknown

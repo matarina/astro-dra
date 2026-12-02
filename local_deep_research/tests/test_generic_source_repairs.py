@@ -287,7 +287,7 @@ def test_missing_article_uses_a_matching_pubmed_abstract(monkeypatch, supplied_a
         if url.endswith("efetch.fcgi"):
             requests.append(kwargs["params"]["id"])
             return f"""<PubmedArticleSet><PubmedArticle>
-                <MedlineCitation><PMID>{pmid}</PMID><Article><Abstract>
+                <MedlineCitation><PMID>{pmid}</PMID><Article><Language>eng</Language><Abstract>
                   <AbstractText>Temperature was measured beneath tree canopies.</AbstractText>
                 </Abstract></Article></MedlineCitation>
                 <PubmedData><ArticleIdList><ArticleId IdType="doi">{indexed_doi}</ArticleId>
@@ -299,9 +299,60 @@ def test_missing_article_uses_a_matching_pubmed_abstract(monkeypatch, supplied_a
     monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
     assert client.source_article({"pmid": pmid, "doi": doi, "abstract": supplied_abstract}) is None
     assert requests == ([] if supplied_abstract else [pmid])
-    assert client.archive_abstract == (
-        {"text": expected, "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"} if expected else None
-    )
+    if expected:
+        assert client.archive_abstract["text"] == expected
+        assert client.archive_abstract["url"] == f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+        assert client.archive_abstract["language"] == "eng"
+        receipt = client.archive_abstract["record_provenance"]
+        assert receipt["provider"] == "pubmed"
+        assert receipt["endpoint"].endswith("/efetch.fcgi")
+        assert receipt["identifiers"] == {"pmid": pmid, "doi": doi}
+    else:
+        assert client.archive_abstract is None
+
+
+@pytest.mark.parametrize(("registered_title", "previous_language", "expected"), [
+    ("Field studies", None, "confirmed"),
+    ("A different paper", None, "pending"),
+    ("Field studies", "jpn", "excluded"),
+])
+def test_explicit_fetch_registers_pubmed_language_only_with_a_bound_record(
+    monkeypatch, registered_title, previous_language, expected,
+):
+    from local_deep_research.advanced_search_system.tools.fetch import _fetch_paper
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.record_identity import make_record_provenance
+    from research_verify.source_identity import identity_provenance
+    from research_verify.task_eligibility import assess_eligibility
+
+    pmid, title = "12345", "Field studies"
+    receipt = make_record_provenance("pubmed_efetch", {
+        "uid": pmid, "title": title, "lang": ["eng", "fra"],
+    })
+
+    def source_article(client, source):
+        client.archive_abstract = {
+            "text": "Shade was measured under the trees.",
+            "url": source["link"],
+            "language": ["eng", "fra"],
+            "record_provenance": receipt,
+        }
+
+    monkeypatch.setattr(EvidenceFetcher, "source_article", source_article)
+    sources = collector()
+    source = {"pmid": pmid, "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+              "title": registered_title}
+    if previous_language:
+        source.update(language=previous_language, record_provenance=make_record_provenance("pubmed", {
+            "uid": pmid, "title": title, "lang": [previous_language],
+        }))
+    sources.find_or_add_result(source, "fetch")
+    _fetch_paper(sources.find_by_index(1), {"pmid": pmid}, sources, None, {})
+    registered = sources.find_by_index(1)
+    plan = {"publication_languages": {"codes": ["fre"]}}
+    results = assess_eligibility(None, plan, [], [registered], SimpleNamespace(record=lambda *_: None), {1})
+    assert results[1]["status"] == expected
+    assert identity_provenance(registered).get("provider") == ("pubmed" if registered_title == title else None)
 
 
 def test_supplement_screening_keeps_the_body_excerpt_beside_its_abstract():
