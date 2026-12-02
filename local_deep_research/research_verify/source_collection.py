@@ -215,6 +215,19 @@ class SourceCollectionMixin:
             self._sources.append(link)
         if relations:
             existing["related_articles"] = relations
+        request = getattr(self, "task_plan", {}).get("registration_jif")
+        if request:
+            receipt = self.journal_checks.get(int(existing["index"]), {}).get(request["year"], {})
+            if (receipt.get("missing_reason") == "journal_identity_missing"
+                    and any(incoming.get(field) for field in
+                            ("journal", "journal_ref", "container_title", "issn", "eissn", "essn"))):
+                # A URL can be registered before its bibliographic record arrives.
+                if existing.get("_registration_access") == "jif_unverified":
+                    finish_registration(self, [existing])
+                else:
+                    from .jcr_adapter import attach_registration_metric
+
+                    attach_registration_metric(self, existing, request)
         metadata_only = (existing.get("content_type") == "metadata"
                          and existing_record.get("provider") in {"europepmc", "pubmed"}
                          and incoming_record.get("provider") in {"europepmc", "pubmed"})

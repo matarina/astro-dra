@@ -69,6 +69,47 @@ def test_full_budget_reports_new_hits_and_still_returns_later_known_hit():
     assert "No results." not in text
 
 
+def test_late_journal_metadata_resolves_an_unverified_registration(monkeypatch):
+    from types import SimpleNamespace
+
+    from research_verify import jcr_adapter
+
+    attempted = []
+    def lookup(source, *, year, minimum, operator):
+        attempted.append((source["index"], source.get("journal"), year))
+        if not source.get("journal"):
+            return {"status": "metric_unavailable", "missing_reason": "journal_identity_missing",
+                    "impact_factor": None, "passes_threshold": None}
+        return {"status": "found", "impact_factor": 14, "metric_year": 2025,
+                "passes_threshold": jcr_adapter.passes_threshold(14, minimum, operator)}
+
+    monkeypatch.setattr(jcr_adapter, "lookup_source", lookup)
+    for minimum in (10, None):
+        c = collector()
+        c.task_plan = {"registration_jif": {"year": "latest", "minimum": minimum}}
+        queued = []
+        c.registration_access = SimpleNamespace(submit=lambda rows: queued.extend(r["index"] for r in rows))
+        detailed = record(pmid="123")
+        sparse = {"pmid": "123", "link": detailed["link"]}
+        assert c.find_or_add_result(sparse, "fetch") == 1
+        assert queued == ([] if minimum else ["1"])
+        assert c.find_or_add_result(sparse, "fetch") == 1
+        assert c.journal_checks[1]["latest"]["missing_reason"] == "journal_identity_missing"
+
+        c.add_results([detailed], "pubmed")
+        c.add_results([detailed], "pubmed")
+        assert len(c.results) == 1
+        assert c.results[0]["index"] == "1"
+        assert c.journal_checks[1]["latest"]["impact_factor"] == 14
+        assert c.results[0]["passes_threshold"] is (True if minimum else None)
+        assert queued == ["1"]
+
+    assert attempted == [
+        ("1", None, "latest"), ("1", "Robotics Journal", "latest"),
+        ("1", None, "latest"), ("1", "Robotics Journal", "latest"),
+    ]
+
+
 def test_concurrent_duplicate_returns_one_stable_source_to_each_caller():
     c = collector()
     def add(_):
