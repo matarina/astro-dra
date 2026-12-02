@@ -1931,6 +1931,18 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                 "delivery requirements and report any shortfall using the confirmed evidence. "
                 "Label unresolved fields as unverified for their own paper.\n"
             )
+            if plan.get("publication_languages"):
+                excluded_language = [index for index, item in eligibility.items() if index in visible_ids
+                                     and "outside_requested_publication_languages" in item["reasons"]]
+                unknown_language = [index for index in pending if index in material.views and
+                                    "publication_language_unverified" in eligibility[index]["reasons"]]
+                if excluded_language or unknown_language:
+                    eligibility_instruction += (
+                        f"Publication language is an inclusion requirement. Source IDs with a "
+                        f"conflicting indexed publication language: {excluded_language}. IDs with "
+                        f"publication language still unverified: {unknown_language}. Apply the language "
+                        "requirement when selecting papers for the requested list.\n"
+                    )
             unavailable = [index for index in pending if index in material.views
                            and "criterion_check_unavailable" in eligibility[index]["reasons"]]
             if unavailable:

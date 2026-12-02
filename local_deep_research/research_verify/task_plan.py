@@ -31,6 +31,15 @@ class JournalImpactRequest(BaseModel):
 ACTIVE_PLAN = ContextVar("dra_task_plan", default=None)
 
 
+# PubMed and Europe PMC index the bibliographic form of ISO 639-2 codes.
+BIBLIOGRAPHIC_LANGUAGE_CODES = {
+    "bod": "tib", "ces": "cze", "cym": "wel", "deu": "ger", "ell": "gre",
+    "eus": "baq", "fas": "per", "fra": "fre", "hye": "arm", "isl": "ice",
+    "kat": "geo", "mkd": "mac", "mri": "mao", "msa": "may", "mya": "bur",
+    "nld": "dut", "ron": "rum", "slk": "slo", "sqi": "alb", "zho": "chi",
+}
+
+
 TASK_REQUIREMENTS_GUIDANCE = """Include task_requirements in the first search call
 when the user specifies inclusion criteria, deliverable instructions, or extraction
 questions. Omit it for an open question. Put exploratory leads in the search
@@ -44,9 +53,16 @@ from the first call. Use only keys applicable to this request.
 Copy each user_quote as one contiguous excerpt from the user message.
 - eligibility: [{criterion, user_quote}] for verifiable inclusion criteria,
   including the stated subject of a requested paper collection. Record what the
-  papers must actually study separately from language, design or publication
-  metadata. Keep dates in their dedicated fields; handle journal
+  papers must actually study separately from design or publication metadata.
+  Keep dates and strict publication language in their dedicated fields. Handle journal
   impact factors with the first search tool's journal_impact argument when requested.
+- publication_languages: {mode, codes, user_quote} for publication-language
+  instructions. Set mode to "required" when papers in other languages are
+  ineligible, or "preferred" when other languages are allowed. Return three-letter
+  bibliographic codes such as eng or fre. Copy the user clause that establishes
+  how the language applies, including words that make it optional. Omit this
+  field if the language refers to the question, the answer, or author nationality.
+  Keep separate study population, design, and subject requirements in eligibility.
 - journal_metric_comparison: {user_quote, year} when the user asks to rank or
   filter papers by journal impact factor. Record this retrieval need even
   before the first candidate paper is found. Supply the requested JIF year
@@ -101,6 +117,17 @@ def validate_task_plan(query, value):
                 result[key] = {"start": start, "end": end, "user_quote": years["user_quote"]}
                 if lower and upper and lower <= upper and (lower.year, upper.year) == (start, end):
                     result[key].update(start_date=lower.isoformat(), end_date=upper.isoformat())
+    language = _grounded(value.get("publication_languages"), query)
+    if language and language.get("mode") == "required":
+        codes = language.get("codes")
+        if isinstance(codes, list) and codes and all(
+            isinstance(code, str) and len(code) == 3 and code.isascii() and code.isalpha() for code in codes
+        ):
+            codes = [code.lower() for code in codes]
+            result["publication_languages"] = {
+                "codes": list(dict.fromkeys(BIBLIOGRAPHIC_LANGUAGE_CODES.get(code, code) for code in codes)),
+                "user_quote": language["user_quote"],
+            }
     comparison = _grounded(value.get("journal_metric_comparison"), query)
     if comparison:
         year = str(comparison.get("year", "latest"))
@@ -165,10 +192,11 @@ class DatabaseSearch(str):
 def compile_search(engine, query, concepts, plan, native_query=False):
     if engine not in {"pubmed", "europepmc"}:
         return query
-    native = (plan or {}).get("native_search")
+    plan = plan or {}
+    native = plan.get("native_search")
     if native and native["engine"] == engine and (not query or query == native["query"]):
         return DatabaseSearch(native["query"], engine)
-    years = (plan or {}).get("publication_years")
+    years = plan.get("publication_years")
     date_clause = ""
     if years:
         start, end = years["start"], years["end"]
@@ -180,15 +208,23 @@ def compile_search(engine, query, concepts, plan, native_query=False):
             date_clause = f'{lower.replace("-", "/")}[dp]:{upper.replace("-", "/")}[dp]'
         else:
             date_clause = f"{start}[dp]:{end}[dp]"
+    if codes := plan.get("publication_languages", {}).get("codes"):
+        languages = [f"{code}[la]" if engine == "pubmed" else f"LANG:{code}" for code in codes]
+        language_clause = languages[0] if len(languages) == 1 else "(" + " OR ".join(languages) + ")"
+    else:
+        language_clause = ""
     if native_query:
-        # Keep the model's Boolean expression intact while applying the
-        # independent, user-grounded search window to the whole expression.
-        return DatabaseSearch(f"({query}) AND {date_clause}" if date_clause and query else query, engine)
-    groups = clean_concepts(concepts) or (list((plan or {}).get("concepts", [])) if not query else [])
+        # Keep the model's Boolean expression intact when applying independent
+        # user-grounded conditions to the whole expression.
+        clauses = [clause for clause in (date_clause, language_clause) if clause]
+        return DatabaseSearch(" AND ".join([f"({query})", *clauses]) if clauses and query else query, engine)
+    groups = clean_concepts(concepts) or (list(plan.get("concepts", [])) if not query else [])
     if not any(groups):
-        if query and date_clause and (engine == "europepmc" or years.get("start_date")):
-            return DatabaseSearch(f"({query}) AND {date_clause}", engine)
-        return query
+        raw_date_clause = date_clause if date_clause and (
+            engine == "europepmc" or years.get("start_date") or language_clause
+        ) else ""
+        clauses = [clause for clause in (raw_date_clause, language_clause) if clause]
+        return DatabaseSearch(" AND ".join([f"({query})", *clauses]), engine) if clauses and query else query
     tag = "[Title/Abstract]" if engine == "pubmed" else ""
     clauses = []
     for group in groups:
@@ -196,8 +232,10 @@ def compile_search(engine, query, concepts, plan, native_query=False):
                  for term in group if term.replace('"', " ").strip()]
         if terms:
             clauses.append("(" + " OR ".join(terms) + ")")
-    if date_clause:
+    if clauses and date_clause:
         clauses.append(date_clause)
+    if clauses and language_clause:
+        clauses.append(language_clause)
     return DatabaseSearch(" AND ".join(clauses), engine) if clauses else query
 
 

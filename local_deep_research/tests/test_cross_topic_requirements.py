@@ -2,9 +2,48 @@ import json
 from types import SimpleNamespace
 
 from research_verify.generation import format_source_documents
+from research_verify.record_identity import make_record_provenance
 from research_verify.task_eligibility import assess_eligibility
+from research_verify.task_plan import compile_search, validate_task_plan
 from research_verify.synthesis_trace import source_snapshot
 from test_generation_grounding import Capture, collector, handler
+
+
+def test_publication_language_is_independent_of_answer_language():
+    quote = "articles in French or Spanish"
+    plan = validate_task_plan(f"Find {quote}. Answer in Japanese.", {
+        "publication_languages": {"mode": "required", "codes": ["fra", "spa"], "user_quote": quote},
+    })
+    assert compile_search("pubmed", "field trials", None, plan) == (
+        "(field trials) AND (fre[la] OR spa[la])"
+    )
+    assert compile_search("europepmc", "field trials", None, plan) == (
+        "(field trials) AND (LANG:fre OR LANG:spa)"
+    )
+
+    preference = "Prefer French articles when available"
+    optional = validate_task_plan(preference, {
+        "publication_languages": {"mode": "preferred", "codes": ["fra"], "user_quote": preference},
+    })
+    assert compile_search("pubmed", "field trials", None, optional) == "field trials"
+
+
+def test_publication_language_does_not_use_an_unverified_source_as_proof():
+    def record(index, language):
+        pmid = str(100 + index)
+        title = f"Field study {index}"
+        return {"index": index, "pmid": pmid, "title": title, "language": language,
+                "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                "record_provenance": make_record_provenance("pubmed", {"uid": pmid, "title": title})}
+
+    sources = [record(1, "jpn"), record(2, ["eng"]), {"index": 3, "language": "eng"}]
+    ledger = assess_eligibility(None, {"publication_languages": {"codes": ["jpn"]}},
+                                [], sources, SimpleNamespace(record=lambda *args: None), {1, 2, 3})
+    assert ledger[1]["status"] == "confirmed"
+    assert ledger[2]["status"] == "excluded"
+    assert ledger[2]["reasons"] == ["outside_requested_publication_languages"]
+    assert ledger[3]["status"] == "pending"
+    assert ledger[3]["reasons"] == ["publication_language_unverified"]
 
 
 def test_shared_quote_keeps_design_check_independent_of_date():

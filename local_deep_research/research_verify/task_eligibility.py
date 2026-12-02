@@ -5,13 +5,15 @@ from contextvars import copy_context
 import json
 
 from .jcr_adapter import passes_threshold
+from .source_identity import identity_provenance
+from .task_plan import BIBLIOGRAPHIC_LANGUAGE_CODES
 from .structured_output import object_reply
 from .textutil import first_year, publication_date_bounds
 
 
 def has_eligibility_constraints(plan):
     return bool(plan.get("eligibility") or plan.get("publication_years")
-                or plan.get("report_publication_years"))
+                or plan.get("report_publication_years") or plan.get("publication_languages"))
 
 
 def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, *, journal_selection=None):
@@ -22,6 +24,7 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
                 if isinstance(entry.get("criterion"), str) and entry["criterion"].strip()}
     years = plan.get("report_publication_years") or plan.get("publication_years")
     selection = journal_selection or {}
+    languages = set(plan.get("publication_languages", {}).get("codes", ()))
     ledger, reviewable = {}, set()
     for source in sources:
         index = int(source["index"])
@@ -49,11 +52,28 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
             reasons.append("publication_year_unverified")
         if selection.get("minimum") is not None and metric is None:
             reasons.append("impact_factor_unverified")
+        if languages and status != "excluded":
+            proof = identity_provenance(source)
+            reported = source.get("language")
+            values = reported if isinstance(reported, list) else [reported]
+            codes = {BIBLIOGRAPHIC_LANGUAGE_CODES.get(value.strip().lower(), value.strip().lower())
+                     for value in values if isinstance(value, str)}
+            if any(not isinstance(value, str) for value in values):
+                codes.add("")
+            if (proof.get("status") != "confirmed" or proof.get("provider") not in {"pubmed", "europepmc"}):
+                codes = set()
+            if not codes & languages:
+                if codes and all(len(code) == 3 and code.isascii() and code.isalpha()
+                                 and code not in {"und", "mul", "zxx", "mis"} for code in codes):
+                    reasons.append("outside_requested_publication_languages")
+                    status = "excluded"
+                else:
+                    reasons.append("publication_language_unverified")
         ledger[index] = {"status": status, "reasons": reasons, "criteria": {},
                          "publication_year": year, "impact_factor": metric}
         if status != "excluded":
             reviewable.add(index)
-    if not criteria and (years or selection):
+    if not criteria and (years or selection or languages):
         for index in reviewable:
             if not ledger[index]["reasons"]:
                 ledger[index]["status"] = "confirmed"
