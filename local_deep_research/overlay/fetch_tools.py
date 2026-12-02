@@ -356,7 +356,9 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
     if (source.get("_fulltext_access") or {}).get("status") == "identity_conflict":
         return None, link, "Publisher article identity conflicts with the cited identifiers."
     from research_verify.registration_access import registration_only
-    if not registration_only() and not source.get("_article_route_complete") and (
+    metadata_only = (source.get("_registration_access") == "not_requested"
+                     and not any(source.get(key) for key in ("abstract", "snippet", "body", "full_content", "content")))
+    if (not registration_only() or metadata_only) and not source.get("_article_route_complete") and (
         not source.get("fetched_content")
         or status in {None, "", "full_text_unavailable"}
     ):
@@ -444,7 +446,7 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
         )
     )
     note = ("Full text was not requested at registration."
-            if source.get("_registration_access") == "not_requested"
+            if source.get("_registration_access") == "not_requested" and not source.get("_article_route_complete")
             else "Full text was not retrieved in this run.")
     if alternatives:
         note += " Separate version available for lookup: " + " ".join(alternatives)

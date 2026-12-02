@@ -119,6 +119,41 @@ def test_fetch_distinguishes_pmc_verification_screen_from_article(monkeypatch, h
         assert sources.find_by_url(url) is None
 
 
+@pytest.mark.parametrize("body_available", [True, False])
+def test_explicit_fetch_attempts_a_skipped_metadata_only_paper_once(monkeypatch, body_available):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.registration_access import RegistrationAccess
+
+    monkeypatch.setenv("DRA_ARTICLE_ACCESS_AT_REGISTRATION", "1")
+    retrieved = []
+
+    def read(self, source):
+        retrieved.append(source["pmid"])
+        self.resolved_record = {"source": "MED", "id": "12345", "title": "A study of public parks"}
+        self.archive_abstract = None
+        if body_available:
+            return {"body": "Study measurements.", "url": source["link"], "status": "retrieved_full_text"}
+
+    monkeypatch.setattr(EvidenceFetcher, "source_article", read)
+    sources = collector()
+    model = SimpleNamespace(invoke=lambda _: '{"selected_source_ids":[]}')
+    access = sources.registration_access = RegistrationAccess(sources, model, {}, "Find field measurements.")
+    try:
+        url = "https://europepmc.org/article/MED/12345"
+        tool = build_fetch_tool("full", sources)
+        first = tool.invoke({"url": url})
+        second = tool.invoke({"source_id": 1})
+        assert retrieved == ["12345"]
+        assert sources.find_by_url(url) == 1
+        assert sources.find_by_index(1)["_article_route_complete"]
+        expected = "Study measurements." if body_available else "Full text was not retrieved in this run."
+        assert expected in first
+        assert expected in second
+    finally:
+        access.finish()
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text
