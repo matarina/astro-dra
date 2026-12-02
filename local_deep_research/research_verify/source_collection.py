@@ -147,6 +147,22 @@ class SourceCollectionMixin:
         return None
 
     def _merge_duplicate(self, existing, incoming):
+        existing_record = existing.get("record_provenance") or {}
+        incoming_record = incoming.get("record_provenance") or {}
+        if (existing_record.get("provider") == "europepmc"
+                and incoming_record.get("provider") == "pubmed"
+                and (pmid := incoming_record.get("record_id"))
+                and pmid == existing_record.get("identifiers", {}).get("pmid")):
+            from .textutil import publication_date_bounds
+
+            issue_bounds = publication_date_bounds({"pubdate": existing.get("pubdate")})
+            pubmed_bounds = publication_date_bounds({"pubdate": incoming.get("pubdate")})
+            # An explicit day from the same PubMed record can refine a compatible
+            # partial issue date. Preserve existing exact dates and conflicts.
+            if (issue_bounds and pubmed_bounds and pubmed_bounds[0] == pubmed_bounds[1]
+                    and issue_bounds[0] < issue_bounds[1]
+                    and issue_bounds[0] <= pubmed_bounds[0] <= issue_bounds[1]):
+                existing["pubdate"] = incoming["pubdate"]
         relations = list(existing.get("related_articles") or [])
         for relation in incoming.get("related_articles") or []:
             if relation not in relations:
@@ -199,10 +215,14 @@ class SourceCollectionMixin:
             self._sources.append(link)
         if relations:
             existing["related_articles"] = relations
-        if existing.get("abstract") and any(existing.get(k) for k in ("doi", "pmid", "journal")):
+        metadata_only = (existing.get("content_type") == "metadata"
+                         and existing_record.get("provider") in {"europepmc", "pubmed"}
+                         and incoming_record.get("provider") in {"europepmc", "pubmed"})
+        if ((existing.get("abstract") or metadata_only)
+                and any(existing.get(k) for k in ("doi", "pmid", "journal"))):
             # Render identity from the retained record, not a second header
             # embedded in an independently selected longer snippet.
-            existing["snippet"] = academic_snippet(existing, existing["abstract"])
+            existing["snippet"] = academic_snippet(existing, existing.get("abstract"))
 
     def add_results(self, results, engine_name="web"):
         with self._lock:

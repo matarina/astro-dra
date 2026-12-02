@@ -1000,17 +1000,25 @@ class EvidenceFetcher:
 def from_epmc(record):
     abstract = html_text(record.get('abstractText'))
     pmid = str(record.get('pmid') or (record.get('id') if record.get('source') == 'MED' else '') or '')
-    journal = (record.get('journalInfo') or {}).get('journal') or {}
-    source = {**epmc_contributors(record), 'pmid':pmid,'pmcid':record.get('pmcid',''),'doi':record.get('doi',''),
+    issue = record.get('journalInfo') or {}
+    journal = issue.get('journal') or {}
+    pubdate = str(record.get('firstPublicationDate') or record.get('pubYear') or '')
+    # Europe PMC can pad partial print dates when calculating FIRST_PDATE.
+    # Keep the underlying issue precision when that field supplied the date.
+    if (pubdate.endswith('-01') and pubdate == issue.get('printPublicationDate')
+            and pubdate != record.get('electronicPublicationDate')):
+        pubdate = issue.get('dateOfPublication') or pubdate
+    pmcid = record.get('pmcid') or (record.get('id') if record.get('source') == 'PMC' else '') or ''
+    source = {**epmc_contributors(record), 'pmid':pmid,'pmcid':pmcid,'doi':record.get('doi') or '',
         'title':html_text(record.get('title','')), 'link':('https://pubmed.ncbi.nlm.nih.gov/'+pmid+'/' if pmid else
             'https://europepmc.org/article/'+str(record.get('source',''))+'/'+str(record.get('id',''))),
-        'journal':journal.get('title',''), 'issn':journal.get('issn'),
+        'journal':journal.get('title') or '', 'issn':journal.get('issn'),
         'eissn':journal.get('essn') or journal.get('eissn'),
-        'pubdate':record.get('firstPublicationDate') or record.get('pubYear',''),
+        'pubdate':pubdate,
         'language':record.get('language') or record.get('languageOfFullText') or '',
         'abstract':abstract,'content':abstract,'full_content':abstract,
         'content_type':'abstract' if abstract else 'metadata',
-        'publication_types':(record.get('pubTypeList') or {}).get('pubType',[]),
+        'publication_types':(record.get('pubTypeList') or {}).get('pubType') or [],
         'related_articles':epmc_relations(record),
         'record_provenance':make_record_provenance('europepmc', record)}
     if record.get('source') == 'PPR':

@@ -74,6 +74,35 @@ def test_repair_confirmations_defer_only_edits_that_need_evidence(
         )
 
 
+def test_indexed_issue_date_keeps_available_precision_across_providers():
+    from research_verify.evidence_fetch import from_epmc
+    from research_verify.record_identity import make_record_provenance
+    from test_source_collection import collector
+
+    title = "A reproducible benchmark for robot navigation"
+    indexed = {
+        "id": "123", "source": "MED", "title": title, "firstPublicationDate": "2025-02-01",
+        "journalInfo": {"printPublicationDate": "2025-02-01", "dateOfPublication": "2025 Feb"},
+    }
+    epmc = from_epmc(indexed)
+    assert epmc["pubdate"] == "2025 Feb"
+    assert from_epmc({**indexed, "electronicPublicationDate": "2025-02-01"})["pubdate"] == "2025-02-01"
+    pubmed = {
+        "title": title, "pmid": "123", "link": "https://pubmed.ncbi.nlm.nih.gov/123/",
+        "record_provenance": make_record_provenance("pubmed", {"uid": "123", "title": title}),
+        "pubdate": "2025 Feb 1",
+    }
+    collected = collector()
+    collected.add_results([epmc], "europepmc")
+    collected.add_results([{**pubmed, "pubdate": "2025 Mar 1"}], "pubmed")
+    assert collected.results[0]["pubdate"] == "2025 Feb"
+    collected.add_results([pubmed], "pubmed")
+    collected.add_results([epmc], "europepmc")
+    assert len(collected.results) == 1
+    assert collected.results[0]["pubdate"] == "2025 Feb 1"
+    assert "Date: 2025 Feb 1\n" in collected.results[0]["snippet"]
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.

@@ -3,12 +3,9 @@ from typing import Any, Dict, List
 import os
 
 from research_verify.retrieval import (
-    academic_snippet,
-    html_text,
     database_search,
     service_get,
 )
-from research_verify.source_relations import epmc_relations
 from ..search_engine_base import BaseSearchEngine, Exposure, Sensitivity
 
 
@@ -37,8 +34,8 @@ class EuropePMCSearchEngine(BaseSearchEngine):
                          search_snippets_only=search_snippets_only)
 
     def _get_previews(self, query: str) -> List[Dict[str, Any]]:
-        from research_verify.record_identity import make_record_provenance
-        from research_verify.retrieval import epmc_contributors
+        from research_verify.evidence_fetch import from_epmc
+
         endpoint = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
         params = {"query": query, "format": "json", "resultType": "core",
                   "pageSize": max(1, min(1000, int(self.max_results)))}
@@ -60,30 +57,12 @@ class EuropePMCSearchEngine(BaseSearchEngine):
             identifier, source = str(record.get("id") or ""), str(record.get("source") or "")
             if not identifier or not source:
                 continue
-            abstract = html_text(record.get("abstractText"))
-            journal = (record.get("journalInfo") or {}).get("journal") or {}
-            title = html_text(record.get("title"))
-            item = {
-                "id": identifier, "title": title,
-                **epmc_contributors(record),
-                "link": f"https://europepmc.org/article/{source}/{identifier}",
-                "doi": record.get("doi") or "", "pmid": record.get("pmid") or (identifier if source == "MED" else ""),
-                "pmcid": record.get("pmcid") or (identifier if source == "PMC" else ""), "source": "Europe PMC",
-                "journal": journal.get("title") or "",
-                "journal_ref": journal.get("title") or None,
-                "issn": journal.get("issn"), "eissn": journal.get("essn") or journal.get("eissn"),
-                "pubdate": record.get("firstPublicationDate") or record.get("pubYear") or "",
-                "language": record.get("language") or record.get("languageOfFullText") or "",
-                "publication_types": (record.get("pubTypeList") or {}).get("pubType") or [],
-                "abstract": abstract, "content_type": "abstract" if abstract else "metadata",
-                "related_articles": epmc_relations(record),
-                "record_provenance": make_record_provenance("europepmc", record),
-            }
-            if source == "PPR":
-                item["preprint_server"] = (record.get("bookOrReportDetails") or {}).get("publisher", "")
-            item["snippet"] = academic_snippet(item, abstract)
-            if abstract:
-                item["full_content"] = abstract
-                item["content"] = abstract
+            item = from_epmc(record)
+            item.update(id=identifier, source="Europe PMC",
+                        link=f"https://europepmc.org/article/{source}/{identifier}",
+                        journal_ref=item["journal"] or None)
+            if not item["abstract"]:
+                item.pop("full_content")
+                item.pop("content")
             results.append({**item, "_full_result": item})
         return results
