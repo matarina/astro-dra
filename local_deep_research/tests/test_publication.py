@@ -319,3 +319,53 @@ def test_reference_headings_inside_code_are_preserved():
     body="Fact [9].\n\n"+code
     p=publish_report(body,[source(9)],None)
     assert p.content.endswith(code) and len(p.sources)==1
+
+
+@pytest.mark.parametrize("difference", [None, "abstract", "issue", "language", "comment", "other_doi", "article_text", "ambiguous"])
+def test_bibliography_groups_matching_index_records_without_altering_evidence(difference):
+    from research_verify.evidence_fetch import from_epmc
+
+    article = {
+        "title": "Duration of a seasonal field observation",
+        "abstractText": "The difference was −1 hour across six comparable sites.",
+        "authorList": {"author": [{"fullName": "Smith AJ"}, {"fullName": "Baker L"}]},
+        "journalInfo": {
+            "journal": {"title": "Field Research"}, "volume": "15", "issue": "3",
+        },
+        "pubYear": "2024",
+        "language": "eng",
+        "pubTypeList": {"pubType": ["Journal Article"]},
+    }
+    catalog = {"source": "AGR", "id": "IND1", **article}
+    indexed = {
+        "source": "MED", "id": "1234", **article,
+        "doi": "10.1234/observation", "title": article["title"] + ".",
+        "abstractText": article["abstractText"].replace("−", "-"),
+    }
+    if difference == "abstract":
+        catalog["abstractText"] = article["abstractText"].replace("−", "+")
+    elif difference == "issue":
+        catalog["journalInfo"] = {**article["journalInfo"], "issue": "4"}
+    elif difference == "language":
+        catalog["language"] = "deu"
+    elif difference == "comment":
+        catalog["pubTypeList"] = {"pubType": ["Comment"]}
+    elif difference == "other_doi":
+        catalog["doi"] = "10.1234/another-observation"
+    sources = [dict(from_epmc(catalog), index=12), dict(from_epmc(indexed), index=4)]
+    if difference == "article_text":
+        sources[0]["fetched_content"] = "An independently acquired article."
+    elif difference == "ambiguous":
+        sources.append(dict(from_epmc(dict(indexed, id="5678", doi="10.1234/other")), index=16))
+    original_sources = deepcopy(sources)
+    body = "The catalog entry [12] and indexed article [4] report the difference."
+
+    result = publish_report(body, sources, cfg=VerifyConfig(enable_verify=False))
+
+    validate_publication(result.content, result.metadata())
+    assert sources == original_sources
+    assert result.report_body == body
+    assert [row.original_indices for row in result.sources] == ([[12, 4]] if difference is None else [[12], [4]])
+    if difference is None:
+        assert result.sources[0].paper_id == "doi:10.1234/observation"
+        assert result.sources[0].url == sources[1]["link"]

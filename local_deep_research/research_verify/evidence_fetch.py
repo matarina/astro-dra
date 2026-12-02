@@ -1066,6 +1066,9 @@ def from_epmc(record):
         'publication_types':(record.get('pubTypeList') or {}).get('pubType') or [],
         'related_articles':epmc_relations(record),
         'record_provenance':make_record_provenance('europepmc', record)}
+    if issue.get('volume') and issue.get('issue'):
+        source['journal_volume'] = str(issue['volume'])
+        source['journal_issue'] = str(issue['issue'])
     if record.get('source') == 'PPR':
         source['preprint_server'] = (record.get('bookOrReportDetails') or {}).get('publisher', '')
     source['snippet'] = academic_snippet(source, abstract)
