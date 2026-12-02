@@ -172,6 +172,36 @@ def test_local_repair_preserves_section_boundary(inject_heading):
         assert pending[0]["status"] == "repair_not_confirmed"
 
 
+def test_compaction_keeps_an_already_read_source_when_its_formatted_block_overflows():
+    url = "https://example.org/temperature"
+    observation = "Mean summer temperature at Site A was 21.4 °C."
+    passages = []
+    for index in range(10):
+        text = (observation + " "
+                + "Measurements and replicate comparisons at the paired study locations. " * 15
+                + str(index))
+        start = index * 1200
+        passages.append({"url": url, "start": start, "end": start + len(text),
+                         "text": text, "method": "located_focus_sentence"})
+    document = SimpleNamespace(
+        page_content="\n\n".join(p["text"] for p in passages),
+        metadata={
+            "index": 7, "source": url, "title": "A paired field study of summer temperatures",
+            "abstract": "This field study compared shade and open temperatures across sites. " * 14,
+            "authors": ["Author name with a full supplied identifier"] * 23,
+            "evidence_type": "retrieved full text", "_focused_reread": True,
+            "_evidence_passages": passages,
+        },
+    )
+
+    material = format_source_documents(
+        [document], "Question", selector=lambda _: '{"selected_source_ids":[]}', max_chars=8900,
+    )
+    assert list(material.views) == [7]
+    assert observation in material.views[7]["text"]
+    assert len(material) <= 8900
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.

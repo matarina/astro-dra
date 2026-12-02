@@ -654,10 +654,27 @@ def format_source_documents(documents, query: str = "", *, selector=None,
         prechecked = []
         for doc in prechecked_docs:
             shares = 2 if int(doc.metadata["index"]) in focused else 1
-            prechecked.extend(_source_blocks(
+            passage_limit = max(3200, shares * share - 1300)
+            source_index, block = next(_source_blocks(
                 [doc], query, compact_views, source_queries=source_queries,
-                compound_terms=compound_terms, passage_chars=max(3200, shares * share - 1300),
+                compound_terms=compound_terms, passage_chars=passage_limit,
             ))
+            # Source headers and the full abstract can push the formatted
+            # block over the total budget even after passage compaction.
+            if len(block) + 2 > available:
+                view = compact_views[-1]
+                abstract = doc.metadata.get("abstract")
+                abstract_chars = len(abstract) if isinstance(abstract, str) else 0
+                # Count the rendered wrapper, the intact abstract and the
+                # blank lines before the passages and between source blocks.
+                overhead = len(block) - len(view["text"]) + abstract_chars + 4
+                if overhead < available:
+                    compact_views.pop()
+                    source_index, block = next(_source_blocks(
+                        [doc], query, compact_views, source_queries=source_queries,
+                        compound_terms=compound_terms, passage_chars=available - overhead,
+                    ))
+            prechecked.append((source_index, block))
         compact_by_id = {int(view["index"]): view for view in compact_views}
         views = [compact_by_id.get(int(view["index"]), view) for view in views]
     batches = []
