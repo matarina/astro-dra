@@ -176,7 +176,7 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         metadata["identifiers"] = identifiers
         own_title = meta.find("{*}title-group/{*}article-title")
         if own_title is not None and (value := xml_text(own_title).strip()):
-            metadata["title"] = value
+            metadata["title"] = value.replace("\n", " ")
         if attachments := _archive_supplements(root, meta, record.get("pmcid")):
             metadata["archive_supplements"] = attachments
     abstracts = [e for e in meta if local(e) == "abstract"]

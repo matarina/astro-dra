@@ -236,6 +236,23 @@ def test_pubmed_summary_title_survives_unavailable_full_text(monkeypatch, matchi
     assert metadata["record_provenance"] is None
 
 
+def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
+    from research_verify.pmc_identity import article_text
+
+    xml = """<article><front><article-meta>
+        <article-id pub-id-type="pmid">123</article-id>
+        <title-group><article-title>
+        <sans-serif>Temperatures beneath</sans-serif>
+        <italic>street trees</italic>
+        </article-title></title-group>
+        </article-meta></front><body><p>Observed values.</p></body></article>"""
+    metadata = {}
+    body = article_text(xml, {}, pmid="123", require_body=True, metadata=metadata)
+    assert metadata["title"] == "Temperatures beneath street trees"
+    assert body == article_text(xml, {}, pmid="123", require_body=True)
+    assert "Temperatures beneath\nstreet trees" in body
+
+
 @pytest.mark.parametrize(("supplied_abstract", "indexed_doi", "expected"), [
     ("", "10.1000/field-study", "Temperature was measured beneath tree canopies."),
     ("", "10.1000/different", None),
