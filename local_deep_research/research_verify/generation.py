@@ -458,6 +458,8 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
             identity += "Additional source metadata omitted from this review view.\n"
         if meta.get("publication_types"):
             identity += "Publication types: " + ", ".join(map(str, meta["publication_types"])) + "\n"
+        if event_name := (meta.get("identity_provenance") or {}).get("event_name"):
+            identity += f"Event name (Crossref): {event_name[:300]}\n"
         if meta.get("source_kind") or meta.get("publication_status"):
             identity += (
                 "Source kind: " + str(meta.get("source_kind") or "unknown") + "\n"

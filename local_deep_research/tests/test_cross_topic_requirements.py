@@ -64,6 +64,26 @@ def test_registered_proceedings_type_survives_a_generic_web_article_label():
     assert publish_report("The benchmark was reported at a meeting [1].", [source]).sources[0].document_type == "proceedings_article"
 
 
+def test_event_name_requires_a_matching_registry_record():
+    from research_verify.publication import publish_report
+
+    doi = "10.1234/field-results"
+    title = "Field measurement results"
+    event = "Annual Meeting Abstracts"
+    receipt = make_record_provenance("crossref", {
+        "DOI": doi, "title": [title], "type": "proceedings-article", "event": {"name": event},
+    })
+    source = {"index": 1, "doi": doi, "title": title, "link": f"https://doi.org/{doi}",
+              "_verify": {"verified": True, "record_provenance": receipt}}
+    conflicting = {**source, "index": 2, "title": "Different field study"}
+    documents = handler(None)._create_documents([source, conflicting])
+    material = format_source_documents(documents, "Find field measurements")
+    assert f"Event name (Crossref): {event}\n" in material.views[1]["block"]
+    assert "Event name (Crossref):" not in material.views[2]["block"]
+    result = publish_report("These results appeared in the proceedings [1].", [source])
+    assert result.sources[0].identity_provenance["event_name"] == event
+
+
 def test_publication_language_is_independent_of_answer_language():
     quote = "articles in French or Spanish"
     plan = validate_task_plan(f"Find {quote}. Answer in Japanese.", {
