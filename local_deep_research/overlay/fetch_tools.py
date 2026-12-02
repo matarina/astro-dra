@@ -484,6 +484,12 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
             source.get("_abstract_url") or link,
             None,
         )
+    receipt = source.get("record_provenance") or {}
+    if (receipt.get("provider") == "pubmed"
+            and bind_record_provenance(source, identity_fields(source), receipt)["status"] == "confirmed"):
+        context = _bibliographic_context(source).rstrip()
+        message = f"[{source['index']}] Title: {title}\nURL: {link}\n\n"
+        return None, link, message + f"Bibliographic metadata only. {note}\n\n{context}"
     return None, link, note
 
 
@@ -498,9 +504,8 @@ def _fetch_raw_content(
     """Pre-resolve non-network URL shapes or fetch via HTTP.
 
     Returns:
-        (result, final_url, error_string)
-        If error_string is not None, a pre-resolution error occurred (already
-        scrubbed) and should be returned immediately by the fetch tool.
+        (result, final_url, terminal_message)
+        Return a terminal message directly when no passage processing is needed.
     """
     from local_deep_research.content_fetcher import ContentFetcher
 
@@ -641,7 +646,7 @@ def _make_full_fetch_tool(
         )
 
         try:
-            result, url, err_msg = _fetch_raw_content(
+            result, url, terminal_message = _fetch_raw_content(
                 url,
                 library_resolver,
                 collector,
@@ -649,8 +654,8 @@ def _make_full_fetch_tool(
                 settings_snapshot,
                 mode_label,
             )
-            if err_msg is not None:
-                return err_msg
+            if terminal_message is not None:
+                return terminal_message
 
             if result.get("status") == "success":
                 title = result.get("title", "")
@@ -744,7 +749,7 @@ def _make_summary_fetch_tool(
         )
 
         try:
-            result, url, err_msg = _fetch_raw_content(
+            result, url, terminal_message = _fetch_raw_content(
                 url,
                 library_resolver,
                 collector,
@@ -752,8 +757,8 @@ def _make_summary_fetch_tool(
                 settings_snapshot,
                 mode_label,
             )
-            if err_msg is not None:
-                return err_msg
+            if terminal_message is not None:
+                return terminal_message
 
             if result.get("status") != "success":
                 # result['error'] comes from ContentFetcher, which returns a

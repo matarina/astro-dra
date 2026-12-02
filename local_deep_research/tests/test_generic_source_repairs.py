@@ -356,8 +356,9 @@ def test_explicit_fetch_registers_pubmed_language_only_with_a_bound_record(
 
 
 @pytest.mark.parametrize("matching_doi", [True, False])
-def test_explicit_pubmed_metadata_can_establish_language_without_an_abstract(monkeypatch, matching_doi):
-    from local_deep_research.advanced_search_system.tools.fetch import _bibliographic_context, _fetch_paper
+@pytest.mark.parametrize("mode", ["full", "summary_focus_query"])
+def test_explicit_pubmed_metadata_can_establish_language_without_an_abstract(monkeypatch, matching_doi, mode):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
     from research_verify import article_routes
     from research_verify.evidence_fetch import EvidenceFetcher
     from research_verify.source_identity import identity_provenance
@@ -379,18 +380,27 @@ def test_explicit_pubmed_metadata_can_establish_language_without_an_abstract(mon
     monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
     sources = collector()
     ids = {"pmid": pmid, "doi": doi}
-    sources.find_or_add_result({**ids, "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", "title": title}, "fetch")
-    _fetch_paper(sources.find_by_index(1), ids, sources, None, {})
+    link = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+    sources.find_or_add_result({**ids, "link": link, "title": title}, "fetch")
+    calls = []
+    model = SimpleNamespace(invoke=lambda prompt: calls.append(prompt))
+    fetch = build_fetch_tool(mode, sources, model=model, overall_query="Identify the document.")
+    args = {"url": link}
+    if mode != "full":
+        args["focus"] = "What language is this article written in?"
+    response = fetch.invoke(args)
     registered = sources.find_by_index(1)
-    assert len(hits) == 1 and not registered.get("abstract")
+    assert len(hits) == 1 and not registered.get("abstract") and not calls
     if matching_doi:
         assert identity_provenance(registered)["provider"] == "pubmed"
         assert registered["language"] == ["jpn"]
-        assert "Publication language: jpn" in _bibliographic_context(registered)
-        assert "Publication types: Journal Article" in _bibliographic_context(registered)
+        assert "Bibliographic metadata only." in response
+        assert "Publication language: jpn" in response
+        assert "Publication types: Journal Article" in response
         assert registered["pubdate"] == "2023" and registered["journal"] == "Field Research"
     else:
         assert not registered.get("record_provenance") and not registered.get("language")
+        assert "Publication language:" not in response
 
 
 @pytest.mark.parametrize(("declared", "redirect", "expected"), [
