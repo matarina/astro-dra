@@ -216,6 +216,40 @@ def test_pubmed_summary_title_survives_unavailable_full_text(monkeypatch, matchi
     assert metadata["record_provenance"] is None
 
 
+@pytest.mark.parametrize(("supplied_abstract", "indexed_doi", "expected"), [
+    ("", "10.1000/field-study", "Temperature was measured beneath tree canopies."),
+    ("", "10.1000/different", None),
+    ("Already supplied.", "10.1000/field-study", None),
+])
+def test_missing_article_uses_a_matching_pubmed_abstract(monkeypatch, supplied_abstract, indexed_doi, expected):
+    from research_verify import article_routes
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    pmid, doi = "12345", "10.1000/field-study"
+    requests = []
+    client = EvidenceFetcher(get=lambda: None, allow_browser=False)
+
+    def read(url, **kwargs):
+        if url.endswith("efetch.fcgi"):
+            requests.append(kwargs["params"]["id"])
+            return f"""<PubmedArticleSet><PubmedArticle>
+                <MedlineCitation><PMID>{pmid}</PMID><Article><Abstract>
+                  <AbstractText>Temperature was measured beneath tree canopies.</AbstractText>
+                </Abstract></Article></MedlineCitation>
+                <PubmedData><ArticleIdList><ArticleId IdType="doi">{indexed_doi}</ArticleId>
+                </ArticleIdList></PubmedData>
+            </PubmedArticle></PubmedArticleSet>"""
+        raise TimeoutError("Source unavailable")
+
+    monkeypatch.setattr(client, "read", read)
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
+    assert client.source_article({"pmid": pmid, "doi": doi, "abstract": supplied_abstract}) is None
+    assert requests == ([] if supplied_abstract else [pmid])
+    assert client.archive_abstract == (
+        {"text": expected, "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"} if expected else None
+    )
+
+
 def test_supplement_screening_keeps_the_body_excerpt_beside_its_abstract():
     from research_verify.evidence_flow import supplement
 

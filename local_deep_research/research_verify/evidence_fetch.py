@@ -860,6 +860,17 @@ class EvidenceFetcher:
                 self.publisher_byline = publisher_byline(page, final_url, known)
             return {"url": final_url, "body": text[:500_000], "status": "retrieved_publisher_text",
                     "version": version, "pmcid": pmcid, **html_metadata}
+        if (preview_result is None and not self.archive_abstract and known.get("pmid")
+                and not (record or {}).get("abstractText") and self.remaining and self.seconds_left > 0
+                and not any(source.get(key) for key in ("abstract", "fetched_content", "full_content", "content", "body"))):
+            try:
+                indexed = self._lookup_pubmed_record(known["pmid"])
+            except (OSError, ValueError, ET.ParseError):
+                indexed = None
+            if indexed and indexed["abstract"] and matches_article(identity_fields(indexed)):
+                self.archive_abstract = {"text": indexed["abstract"], "url": indexed["abstract_url"]}
+                self.events.append({"provider": "pubmed", "status": "abstract_retrieved",
+                                    "pmid": known["pmid"]})
         return preview_result
 
     def supplements(self, pmcid):
