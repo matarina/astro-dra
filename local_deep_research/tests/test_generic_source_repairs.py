@@ -286,6 +286,57 @@ def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
     assert "Temperatures beneath\nstreet trees" in body
 
 
+@pytest.mark.parametrize("accepted_path", ["paper.pdf", "different.pdf"])
+@pytest.mark.parametrize("mode", ["full", "summary_focus_query"])
+def test_repository_pdf_uses_its_own_record_and_keeps_its_source_index(monkeypatch, accepted_path, mode):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from local_deep_research.content_fetcher import ContentFetcher
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    record_url = "https://eprints.example.edu/123/"
+    pdf_url = record_url + "2/paper.pdf"
+    doi = "10.1000/field-study"
+    title = "Temperatures beneath street trees"
+    page = f"""<html><head>
+      <meta name="eprints.doi" content="{doi}">
+      <meta name="eprints.eprintid" content="123">
+      <meta name="eprints.title" content="{title}">
+      </head><body><div><a href="2/{accepted_path}">Download</a>
+      <div class="ep_document_citation"><strong>Paper - Accepted Manuscript</strong></div>
+      </div></body></html>"""
+
+    def read(self, url, **kwargs):
+        assert url == record_url
+        self.final_url = url
+        return page
+
+    monkeypatch.setattr(EvidenceFetcher, "read", read)
+    monkeypatch.setattr(ContentFetcher, "fetch", lambda self, url, **kwargs: {
+        "status": "success", "url": url, "source_type": "PDF", "content": title + "\nObserved values.",
+    })
+    sources = collector()
+    original = sources.find_or_add_result({"link": f"https://doi.org/{doi}", "doi": doi, "title": title})
+    if mode == "full":
+        build_fetch_tool(mode, sources).invoke({"url": pdf_url})
+    else:
+        model = SimpleNamespace(invoke=lambda _: "Observed values.")
+        build_fetch_tool(mode, sources, model=model).invoke({"url": pdf_url, "focus": "Measurements"})
+    index = sources.find_by_url(pdf_url)
+    assert index and index != original
+    fetched = sources.find_by_index(index)
+    assert "Observed values." in fetched["fetched_content"]
+    if accepted_path == "paper.pdf":
+        assert fetched["doi"] == doi and fetched["_body_version"] == "acceptedVersion"
+        assert fetched["_repository_record"] == record_url
+        report = publish_report(f"Metadata [{original}]. Methods [{index}].",
+                                [sources.find_by_index(original), fetched],
+                                cfg=VerifyConfig(enable_citation_qc=False))
+        assert len(report.sources) == 1
+        assert f"Methods [[1]]({pdf_url})." in report.content
+    else:
+        assert not fetched.get("doi") and not fetched.get("_body_version")
+
+
 @pytest.mark.parametrize("matching_title", [True, False])
 @pytest.mark.parametrize("route", ["explicit", "registration"])
 def test_pmc_journal_and_type_survive_article_fetch(monkeypatch, matching_title, route):

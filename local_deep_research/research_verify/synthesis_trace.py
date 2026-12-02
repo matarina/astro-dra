@@ -33,7 +33,7 @@ _SOURCE_FIELDS = ("index", "title", "link", "url", "doi", "pmid", "pmcid", "jour
                   "record_provenance", "preprint_server", "related_articles", "publication_types", "publication_versions",
                   "version_resolution", "authority_status", "_evidence_passages",
                   "_body_sections", "_body_references", "_body_acquisition", "_body_url", "_body_version", "_body_pmcid", "_body_attempts",
-                  "_fulltext_access", "relevance_filter_status")
+                  "_fulltext_access", "_repository_record", "relevance_filter_status")
 
 
 def text_digest(text):

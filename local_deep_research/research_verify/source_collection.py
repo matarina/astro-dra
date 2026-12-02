@@ -121,6 +121,10 @@ class SourceCollectionMixin:
 
     def _identity_keys(self, result):
         keys = super()._identity_keys(result)
+        if result.get("_repository_record"):
+            # Keep the cited manuscript and journal copy as distinct evidence
+            # views until publication groups the shared DOI.
+            keys = [key for key in keys if key.startswith("url:")]
         proof = result.get("identity_provenance") or {}
         piis = source_piis(result, proof)
         if proof.get("status") == "conflict" or len(piis) > 1:

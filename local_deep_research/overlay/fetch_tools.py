@@ -26,8 +26,9 @@ in-strategy implementation, so downstream prompt formatting is unchanged.
 
 from __future__ import annotations
 
+import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
@@ -39,7 +40,7 @@ from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
 from research_verify.record_identity import bind_record_provenance, make_record_provenance
 from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
-from research_verify.source_identity import identity_fields, identity_provenance, source_kind, url_identifiers
+from research_verify.source_identity import canonical_url, identity_fields, identity_provenance, source_kind, url_identifiers
 
 from local_deep_research.utilities.js_rendering import (
     read_js_rendering_setting as _read_js_rendering_setting,
@@ -607,6 +608,46 @@ def _fetch_raw_content(
         ) as fetcher:
             result = fetcher.fetch(url, max_length=CONTENT_MAX_LENGTH)
         fetched_url = result.get("url") or url
+        location = urlsplit(fetched_url)
+        record_path = re.fullmatch(r"(/(?:id/eprint/)?([0-9]+)/)[0-9]+/[^/]+\.pdf", location.path, re.I)
+        if (result.get("status") == "success" and result.get("source_type") == "PDF" and result.get("content")
+                and location.scheme == "https" and (location.hostname or "").startswith("eprints.")
+                and record_path):
+            from bs4 import BeautifulSoup
+            from research_verify.textutil import normalize_title
+
+            record_url = location._replace(path=record_path[1], query="", fragment="").geturl()
+            reader = EvidenceFetcher({**(settings_snapshot or {}), "_egress_context": egress_context},
+                                     seconds=5, requests=1, allow_browser=False)
+            try:
+                page = reader.read(record_url, request_seconds=4)
+            except (OSError, ValueError):
+                page = ""
+            if page and canonical_url(reader.final_url) == canonical_url(record_url):
+                document = BeautifulSoup(page, "html.parser")
+                fields = {tag["name"]: tag["content"] for tag in document.select("head meta[name][content]")}
+                declared_dois = {tag["content"] for tag in document.select('head meta[name="eprints.doi"][content]')}
+                doi = identity_fields({"doi": next(iter(declared_dois))}).get("doi") if len(declared_dois) == 1 else None
+                title = " ".join(fields.get("eprints.title", "").split())
+                normalized_title = normalize_title(title)
+                if (doi and fields.get("eprints.eprintid") == record_path[2]
+                        and normalized_title and normalized_title in normalize_title(result["content"][:3500])):
+                    for block in document.select(".ep_document_citation"):
+                        label = " ".join(block.get_text(" ", strip=True).split())
+                        if not re.search(r" - Accepted (?:Manuscript|Version)(?:$| Available under License)",
+                                         label, re.I):
+                            continue
+                        links = [urljoin(record_url, link["href"]) for link in block.parent.select("a[href]")]
+                        urls = {canonical_url(link) for link in links if urlsplit(link).path.lower().endswith(".pdf")}
+                        if urls == {canonical_url(fetched_url)}:
+                            result.update(title=title, body_status="retrieved_repository_pdf",
+                                          body_version="acceptedVersion", identity={
+                                              "doi": doi, "_body_url": fetched_url,
+                                              "_body_version": "acceptedVersion",
+                                              "_article_route_complete": True,
+                                              "_repository_record": record_url,
+                                          })
+                            break
         if (result.get("status") == "success"
                 and (result.get("title") or "").strip().startswith("[Invalid form]")
                 and urlsplit(fetched_url).hostname == "pubmed.ncbi.nlm.nih.gov"
