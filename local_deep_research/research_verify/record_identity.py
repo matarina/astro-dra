@@ -41,6 +41,7 @@ def make_record_provenance(provider, record):
         return None
     ids, record_source, record_type = {}, "", []
     event_name = ""
+    related_articles = []
     if provider == "europepmc":
         record_id, record_source = str(record.get("id") or ""), str(record.get("source") or "")
         if not record_id or not record_source:
@@ -90,6 +91,8 @@ def make_record_provenance(provider, record):
         record_type = [record["type"]] if isinstance(record.get("type"), str) else []
         if isinstance(record.get("event"), dict):
             event_name = _title(record["event"].get("name"))
+        from .source_relations import crossref_relations
+        related_articles = crossref_relations(record)
         state = "preprint" if record.get("subtype") == "preprint" else "registered_record"
     if pmid:
         ids["pmid"] = pmid
@@ -115,6 +118,7 @@ def make_record_provenance(provider, record):
             "record_source": record_source, "identifiers": ids, "title": title,
             "record_types": record_type, "record_state": state,
             **({"event_name": event_name} if event_name else {}),
+            **({"related_articles": related_articles} if related_articles else {}),
             "record_sha256": hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
             "scope": "bibliographic_metadata_only"}
 
@@ -163,7 +167,9 @@ def bind_record_provenance(source, source_ids, receipt):
             and normalize_title(local_title) != normalize_title(_title(remote_title))):
         return {**evidence, "status": "conflict", "reason": "record_title_metadata_difference"}
     event_name = _title(receipt.get("event_name")) if provider == "crossref" else ""
+    related_articles = receipt.get("related_articles") if provider == "crossref" else None
     return {**evidence, "status": "confirmed", "reason": "api_record_metadata_bound",
             "record_state": receipt.get("record_state", "unknown"), "identifiers": ids,
             **({"event_name": event_name} if event_name else {}),
+            **({"related_articles": related_articles} if isinstance(related_articles, list) else {}),
             "record_types": receipt.get("record_types") or []}

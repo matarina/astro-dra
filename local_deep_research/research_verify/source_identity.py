@@ -280,7 +280,10 @@ def identity_provenance(source: dict) -> dict:
     confirmed = next((check for check in checks if check["status"] == "confirmed"), None)
     if confirmed:
         other = [check for check in checks if check is not confirmed and check["status"] != "confirmed"]
-        return {**confirmed, **({"other_record_checks": other} if other else {})}
+        related = [relation for check in checks if check["status"] == "confirmed"
+                   for relation in check.get("related_articles", [])]
+        return {**confirmed, **({"other_record_checks": other} if other else {}),
+                **({"related_articles": related} if related else {})}
     conflict = next((check for check in checks if check["status"] == "conflict"), None)
     if conflict:
         return conflict

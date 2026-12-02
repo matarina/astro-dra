@@ -1,7 +1,7 @@
 """Carry publisher-supplied notice relationships without scientific inference."""
 import re
 
-from .source_identity import identity_fields
+from .source_identity import identity_fields, identity_provenance
 from .textutil import extract_doi
 
 NOTICE_IN = {"erratum_in", "correction_in", "retraction_in"}
@@ -36,6 +36,29 @@ def pubmed_relations(article):
             if (r := _relation(item.get("RefType", ""), item.findtext("PMID"), item.findtext("RefSource") or ""))]
 
 
+def crossref_relations(record):
+    """Read Crossmark's explicit update relationships for the returned DOI."""
+    result = []
+    original = (extract_doi(record.get("DOI")) or "").casefold()
+    kinds = {
+        "correction": ("correction_in", "correction_of"),
+        "erratum": ("erratum_in", "erratum_for"),
+        "retraction": ("retraction_in", "retraction_of"),
+    }
+    for direction, field in enumerate(("updated-by", "update-to")):
+        updates = record.get(field)
+        if not isinstance(updates, list):
+            continue
+        for item in updates:
+            if not isinstance(item, dict):
+                continue
+            kind = kinds.get(str(item.get("type") or "").casefold())
+            doi = (extract_doi(item.get("DOI")) or "").casefold()
+            if kind and doi and doi != original:
+                result.append({"relation_type": kind[direction], "doi": doi})
+    return result
+
+
 def notice_url(record):
     if record.get("pmid"):
         return "https://pubmed.ncbi.nlm.nih.gov/" + record["pmid"] + "/"
@@ -64,7 +87,9 @@ def associated_notices(sources):
 
     result = {}
     for source in sources:
-        for relation in source.get("related_articles") or []:
+        indexed = source.get("related_articles") or []
+        bound = identity_provenance(source).get("related_articles") or []
+        for relation in [*indexed, *bound]:
             kind = relation.get("relation_type")
             matches = resolve(identity_fields(relation))
             if kind in NOTICE_IN:
@@ -86,6 +111,14 @@ def associated_notices(sources):
                             "text": text, "evidence_type": "retrieved excerpt" if fetched else "abstract" if abstract else "metadata only"}
                     bucket = result.setdefault(str(article.get("index")), [])
                     identity = (label, tuple(sorted(ids.items())))
-                    if not any((x["relation_type"], tuple(sorted(identity_fields(x).items()))) == identity for x in bucket):
-                        bucket.append(item)
+                    if any((x["relation_type"], tuple(sorted(identity_fields(x).items()))) == identity for x in bucket):
+                        continue
+                    if ids.get("doi") and any(
+                        x.get("doi") == ids["doi"]
+                        and (x["relation_type"] == label
+                             or {x["relation_type"], label} <= {"erratum_in", "correction_in"})
+                        for x in bucket
+                    ):
+                        continue
+                    bucket.append(item)
     return result

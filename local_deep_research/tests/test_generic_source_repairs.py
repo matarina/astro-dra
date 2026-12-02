@@ -748,6 +748,34 @@ def test_notice_stays_with_selected_article_even_when_not_selected_itself():
     assert len(text) <= 4000
 
 
+@pytest.mark.parametrize("matching_title", [True, False])
+def test_crossref_correction_reaches_writer_only_for_a_bound_record(matching_title):
+    from research_verify.record_identity import make_record_provenance
+
+    doi = "10.1000/field-study"
+    notice_doi = "10.1000/field-study-correction"
+    title = "Air temperatures beneath trees"
+    receipt = make_record_provenance("crossref", {
+        "DOI": doi, "title": [title],
+        "updated-by": [{"DOI": notice_doi, "type": "correction"},
+                       {"DOI": "10.1000/other-version", "type": "new_version"},
+                       {"type": "correction"}],
+    })
+    source = {"index": 1, "link": f"https://doi.org/{doi}",
+              "title": title if matching_title else "Another article",
+              "abstract": "The study measured summer air temperatures.",
+              "_verify": {"verified": True, "record_provenance": receipt}}
+    docs = handler(SimpleNamespace())._create_documents([source])
+    writer = str(format_source_documents(docs, "How was air temperature measured?"))
+    assert ("RELATED PUBLICATION NOTICE" in writer) is matching_title
+    assert (notice_doi in writer) is matching_title
+    assert "other-version" not in writer
+    if matching_title:
+        assert "metadata only" in writer
+        source["related_articles"] = [{"doi": notice_doi, "pmid": "456", "relation_type": "erratum_in"}]
+        assert len(associated_notices([source])["1"]) == 1
+
+
 def test_reverse_notice_relation_and_unretrieved_notice_are_carried():
     sources = [{'index': 1, 'pmid': '100', 'abstract': 'Original.',
                 'related_articles': [{'relation_type': 'erratum_in', 'pmid': '300'}]},
