@@ -246,6 +246,51 @@ def test_exact_dates_do_not_require_duplicate_calendar_years():
     assert "2020/03/01[dp]" in compile_search("pubmed", "meta-analysis", None, plan)
 
 
+def test_synthesis_replans_a_batch_after_review_grows_reused_evidence(monkeypatch, native_review_only):
+    from research_verify import evidence_flow
+    from test_generation_grounding import handler
+
+    writer = handler(None)
+    writer.settings_snapshot = {
+        "general.enable_fact_checking": True, "citation.enable_source_reading": False,
+        "citation.source_context_chars": 4500,
+    }
+    answers = iter(("First methods [1].", "Second methods [2].", "Third methods [3]."))
+    calls = []
+
+    def invoke(prompt, *, stage, **kwargs):
+        if stage == "source_selection":
+            return '{"selected_source_ids":[]}'
+        assert stage == "writer"
+        calls.append(prompt)
+        return next(answers)
+
+    def review(writer, question, answer, documents, sources, *args, **kwargs):
+        if len(calls) == 1:
+            sources[1]["abstract"] += " New original text." * 55
+            documents = writer._create_documents(sources)
+        return answer, documents, [], [], set()
+
+    writer._invoke_text = invoke
+    monkeypatch.setenv("DRA_REVISION_MODE", "on_finding")
+    monkeypatch.setattr(evidence_flow, "review_answer", review)
+    sources = [
+        {"index": 1, "abstract": "A paired sampling method. " * 80},
+        {"index": 2, "abstract": "A separate sampling method. " * 46},
+        {"index": 3, "abstract": "A validation method. " * 60},
+    ]
+    draft = "## First methods\nEvidence [1].\n\n## Second methods\nEvidence [2].\n\n## Third methods\nEvidence [3]."
+    evidence = writer._create_documents(sources)
+    initial = evidence_flow.writing_batches(draft, evidence, sources, "How were the sites sampled?", 4500)
+    assert [evidence_flow.required_sources(batch, sources) for batch in initial] == [{1}, {2, 3}]
+
+    result = evidence_flow.synthesize(writer, "How were the sites sampled?", sources, draft, DISABLED)
+
+    assert result["synthesis_error"] is None
+    assert result["content"] == "First methods [1].\n\nSecond methods [2].\n\nThird methods [3]."
+    assert [receipt["source_ids"] for receipt in result["evidence_review"]["writer_context_receipts"]] == [[1], [2], [3]]
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.

@@ -1830,12 +1830,17 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     known_evidence = {}
     verify_eligibility = bool(journal_selection) or has_eligibility_constraints(plan)
     metric_order = journal_selection.get("order")
-    for number, working in enumerate(batches,1):
-        required = required_sources(working,sources)
-        trace.record('evidence_plan',{'batch':number,'batches':len(batches),'required_ids':sorted(required),
-            'unresolved_ids':sorted(required - {int(d.metadata['index']) for d in documents})})
-        from .generation import format_source_documents, format_reading_scope, prepare_draft_for_writing
+    from collections import deque
+    from .generation import EvidenceBudgetExceeded, format_source_documents, format_reading_scope, prepare_draft_for_writing
 
+    pending_batches = deque(batches)
+    while pending_batches:
+        number = len(answers) + 1
+        working = pending_batches.popleft()
+        required = required_sources(working,sources)
+        total_batches = number + len(pending_batches)
+        trace.record('evidence_plan',{'batch':number,'batches':total_batches,'required_ids':sorted(required),
+            'unresolved_ids':sorted(required - {int(d.metadata['index']) for d in documents})})
         writing_draft, interpretation_notes = prepare_draft_for_writing(working)
         trace.record('writer_interpretation_notes', {
             'notes': interpretation_notes,
@@ -1850,11 +1855,28 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
         trace.record('writer_source_query', {'batch': number, 'query': source_query})
         reading_scope = []
         selections = []
-        material = format_source_documents(
-            documents, source_query,
-            selector=lambda prompt: handler._invoke_text(prompt, trace=trace, stage='source_selection'),
-            max_chars=budget, trace=trace, required_ids=required, reading_scope=reading_scope, selection_receipts=selections,
-        )
+        try:
+            material = format_source_documents(
+                documents, source_query,
+                selector=lambda prompt: handler._invoke_text(prompt, trace=trace, stage='source_selection'),
+                max_chars=budget, trace=trace, required_ids=required, reading_scope=reading_scope, selection_receipts=selections,
+            )
+        except EvidenceBudgetExceeded:
+            # Review can add original passages to a source used again in a
+            # later batch. Replan the affected draft with the current sources.
+            try:
+                split = writing_batches(working, documents, sources, source_query, budget)
+            except ValueError:
+                split = []
+            if len(split) > 1:
+                pending_batches.extendleft(reversed(split))
+                trace.record('evidence_plan_repartitioned', {'batch': number, 'parts': len(split)})
+                continue
+            writer_incomplete = True
+            issue = {'status': 'evidence_budget_unavailable', 'batch': number, 'source_ids': sorted(required)}
+            reports.append({'applied': [], 'unresolved': [issue]})
+            trace.record('evidence_plan_error', issue)
+            continue
         visible_ids = source_ids(material)
         reading_notes = ''
         if handler.get_setting('citation.enable_source_reading',True):
@@ -1932,7 +1954,7 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
         trace.record('writer_sources', {'text': material, 'source_ids': visible_ids, 'batch': number})
         trace.record('writer_reading_scope',{'sources':reading_scope,'batch':number,
                                            'purpose':'reading_limits_not_study_findings'})
-        instruction = '' if len(batches)==1 else f'This is report part {number}/{len(batches)}. Write only this draft section; retain its headings, and omit a global introduction, conclusion or bibliography. Parts will be joined without rewriting facts.\n'
+        instruction = '' if total_batches == 1 else f'This is report part {number}/{total_batches}. Write only this draft section; retain its headings, and omit a global introduction, conclusion or bibliography. Parts will be joined without rewriting facts.\n'
         prompt = f"""{handler._get_output_instruction_prefix()}{GROUNDING_INSTRUCTIONS}
 Using the supplied source text, answer the question. Use Previous Knowledge only
 as a working draft for organization. It does not establish facts or citations.
