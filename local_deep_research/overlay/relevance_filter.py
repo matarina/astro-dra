@@ -119,6 +119,8 @@ def _build_batch_prompt(
         if abstract:
             snippet = (f"Journal: {preview.get('journal', '')}\n"
                        f"Date: {preview.get('pubdate', '')}\nAbstract: {abstract[:8000]}")
+            if excerpt := preview.get("_screening_body_excerpt"):
+                snippet += f"\nRetrieved page excerpt: {excerpt[:_SNIPPET_CHAR_CAP]}"
         elif len(snippet) > _SNIPPET_CHAR_CAP:
             snippet = snippet[:_SNIPPET_CHAR_CAP] + "..."
         fields = publication_descriptors(preview)

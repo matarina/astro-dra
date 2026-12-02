@@ -1072,8 +1072,12 @@ def supplement(issues, sources, fetcher, *, register, trace, handler=None, quest
         if invoke is not None and question:
             from local_deep_research.web_search_engines.relevance_filter import screen_fetched_candidates
             from .generation import page_excerpts
-            previews = [{**source, "snippet": page_excerpts(source.get("fetched_content") or
-                        source.get("snippet") or "", question, 740)} for source in web_candidates]
+            previews = []
+            for source in web_candidates:
+                body = source.get("fetched_content")
+                snippet = page_excerpts(body or source.get("snippet") or "", question, 740)
+                previews.append({**source, "snippet": snippet,
+                                 "_screening_body_excerpt": snippet if body else ""})
             try:
                 selected = screen_fetched_candidates(question, previews, lambda prompt: invoke(
                     prompt, trace=trace, stage="supplement_relevance"))

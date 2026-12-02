@@ -186,6 +186,35 @@ def test_publisher_html_preserves_only_the_matching_articles_title(monkeypatch, 
         assert any(event.get("status") == "identity_mismatch" for event in client.events)
 
 
+def test_supplement_screening_keeps_the_body_excerpt_beside_its_abstract():
+    from research_verify.evidence_flow import supplement
+
+    question = "How did the authors monitor park temperatures?"
+    recorded = {}
+    body = "The authors recorded park temperatures using two independent sensors at each location."
+    abstract = "The paper studies urban cooling."
+    fetched = {"link": "https://example.org/field-study", "title": "Urban field study",
+               "abstract": abstract, "fetched_content": body}
+    metadata_only = {"link": "https://example.org/another-study", "title": "Another study",
+                     "abstract": "This paper studies the urban heat island.",
+                     "snippet": "Search index description."}
+    issue = {"status": "insufficient_evidence", "request": {"kind": "web", "query": question}}
+    fetcher = SimpleNamespace(web=lambda *_: [fetched, metadata_only])
+    trace = SimpleNamespace(record=lambda stage, value: recorded.update({stage: value}))
+
+    def select(prompt, *, trace, stage):
+        recorded["prompt"] = prompt
+        return '{"selected_source_ids":[0]}'
+
+    sources = []
+    assert supplement([issue], sources, fetcher, register=None, trace=trace,
+                      question=question, invoke=select) == [1]
+    assert "Abstract: " + abstract in recorded["prompt"]
+    assert "Retrieved page excerpt: " + body in recorded["prompt"]
+    assert "Search index description." not in recorded["prompt"]
+    assert "_screening_body_excerpt" not in sources[0]
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text
