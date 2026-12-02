@@ -52,6 +52,8 @@ def format_sources(sources) -> str:
         entry += f"\n   Identity: {identity}; document type: {dtype}; publication state: {pub_state}; peer review: {peer}"
         if source.url:
             entry += f"\n   URL: {source.url}"
+        for url in dict.fromkeys(getattr(source, "original_urls", {}).values()):
+            entry += f"\n   Cited copy: {url}"
         if source.paper_id.startswith("doi:"):
             entry += f"\n   DOI: {source.paper_id[4:]}"
         if source.paper_id.startswith("pmid:"):
@@ -124,7 +126,8 @@ def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixe
         labels = []
         for old in dict.fromkeys(citation.indices):
             source = mapped.get(old)
-            label = (f"[[{source.index}]]({source.url})" if source and source.url
+            url = getattr(source, "original_urls", {}).get(old, source.url) if source else ""
+            label = (f"[[{source.index}]]({url})" if url
                      else f"[{source.index if source else old}]")
             if label not in labels:labels.append(label)
         body = body[:citation.start]+", ".join(labels)+body[citation.end:]

@@ -31,6 +31,51 @@ def published(model=None):
     return publish_report(BODY, [source()], model)
 
 
+@pytest.mark.parametrize("first", [7, 9])
+def test_publication_groups_accepted_manuscript_without_replacing_cited_copy(first):
+    registered = "https://doi.org/10.1234/test"
+    manuscript = "https://repository.example.edu/item/paper.pdf"
+    sources = [source(7), {
+        **source(9), "link": manuscript, "_body_url": manuscript,
+        "_body_version": "acceptedVersion", "fetched_content": "Accepted manuscript methods.",
+    }]
+    second = 9 if first == 7 else 7
+    draft = f"First finding [{first}]. Second finding [{second}].\n\n## Sources\n"
+    result = publish_report(draft, sources, cfg=VerifyConfig(enable_citation_qc=False))
+    assert len(result.sources) == 1
+    assert result.sources[0].original_indices == [first, second]
+    url_by_index = {7: registered, 9: manuscript}
+    assert f"First finding [[1]]({url_by_index[first]})." in result.content
+    assert f"Second finding [[1]]({url_by_index[second]})." in result.content
+    assert f"Cited copy: {url_by_index[second]}" in result.content
+    assert validate_publication(result.content, result.metadata()) == result
+
+    metadata = result.metadata()
+    metadata[KEY]["sources"][0]["original_urls"]["42"] = manuscript
+    with pytest.raises(ValueError, match="publication_source_version_url_invalid"):
+        validate_publication(result.content, metadata)
+
+    from local_deep_research.text_optimization import CitationFormatter, CitationMode
+    from local_deep_research.web.services.report_assembly_service import _build_sources_markdown
+    from local_deep_research.web.services.research_service import _compact_citations
+
+    compacted, saved = _compact_citations(
+        draft.partition("\n\n")[0], sources, CitationFormatter(mode=CitationMode.NUMBER_HYPERLINKS)
+    )
+    assert compacted == (
+        f"First finding [[1]]({url_by_index[first]}). Second finding [[1]]({url_by_index[second]})."
+    )
+    assert len(saved) == 1 and saved[0]["original_urls"] == {str(second): url_by_index[second]}
+    row = SimpleNamespace(url=saved[0]["link"], title=saved[0]["title"],
+                          resource_metadata={"original_data": saved[0]})
+    query = SimpleNamespace(all=lambda: [row])
+    query.order_by = query.filter_by = lambda *args, **kwargs: query
+    database = SimpleNamespace(query=lambda _: query)
+    assert f"Cited copy for [1]: <{url_by_index[second]}>" in _build_sources_markdown(
+        SimpleNamespace(id="report"), database
+    )
+
+
 @pytest.mark.parametrize("prose", [
     "Database (https://example.org/archive_(final))[7].",
     "数据表（https://example.org/archive）。[7]",

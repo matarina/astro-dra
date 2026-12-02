@@ -131,7 +131,10 @@ def _build_sources_markdown(
         .all()
     )
 
+    from research_verify.publication import safe_url
+
     all_links: List[Dict[str, Any]] = []
+    cited_copies: list[str] = []
     missing_index_count = 0
     for fallback_idx, r in enumerate(resources, start=1):
         # Defensive: legacy rows may have stored metadata as a string.
@@ -156,6 +159,11 @@ def _build_sources_markdown(
                 "journal_quality": original.get("journal_quality"),
             }
         )
+        variants = original.get("original_urls")
+        if isinstance(variants, dict) and str(index).isdigit():
+            for url in dict.fromkeys(safe_url(value) for value in variants.values()):
+                if url:
+                    cited_copies.append(f"- Cited copy for [{index}]: <{url}>")
 
     if missing_index_count:
         # DEBUG (not WARNING): expected for legacy rows / URL-less
@@ -170,7 +178,7 @@ def _build_sources_markdown(
             len(resources),
         )
 
-    return format_links_to_markdown(all_links)
+    return "\n\n".join(filter(None, (format_links_to_markdown(all_links), "\n".join(cited_copies))))
 
 
 def _format_source_link(row: ResearchResource) -> Optional[Dict[str, str]]:

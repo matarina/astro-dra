@@ -36,6 +36,7 @@ class PublishedSource(BaseModel):
     artifact_id: str
     title: str = ""
     url: str = ""
+    original_urls: dict[int, str] = Field(default_factory=dict)
     source_kind: str = "unknown"
     document_type: str = "unknown"
     status: str = "unverified"
@@ -266,6 +267,22 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
         selected.append(published)
         identities[group] = published
         next_index += 1
+    if _schema_version == "2.8":
+        for published in selected:
+            if len(published.original_indices) < 2:
+                continue
+            originals = {index: collector.find_by_index(index) for index in published.original_indices}
+            manuscript_urls = {
+                index: url for index, source in originals.items()
+                if source.get("_body_version") == "acceptedVersion"
+                and (source.get("fetched_content") or source.get("body"))
+                and (url := safe_url(source.get("_body_url") or source.get("link")))
+            }
+            if manuscript_urls:
+                for index, source in originals.items():
+                    url = manuscript_urls.get(index) or safe_url(source.get("link") or source.get("url"))
+                    if url and url != published.url:
+                        published.original_urls[index] = url
     checks, audit_status = [], "disabled"
     try:
         cfg = cfg or get_config()
@@ -368,6 +385,10 @@ def validate_publication(content: str, metadata: dict | None) -> Publication:
             raise ValueError("uncited_source_mapping")
         if any(source.url != safe_url(source.url) for source in publication.sources):
             raise ValueError("publication_url_invalid")
+        for source in publication.sources:
+            if (not source.original_urls.keys() <= set(source.original_indices)
+                    or any(not url or url != safe_url(url) for url in source.original_urls.values())):
+                raise ValueError("publication_source_version_url_invalid")
         if modern:
             rendered = render_report_current(publication.report_body, publication.sources, **syntax)
         else:

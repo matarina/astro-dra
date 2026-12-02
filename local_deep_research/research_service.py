@@ -400,7 +400,7 @@ def _compact_citations(
 ) -> tuple[str, list[dict]]:
     """Number resolved Markdown citations in first-use order."""
     from research_verify.evidence import SourceLookup, paper_identity
-    from research_verify.publication import SourceCollector
+    from research_verify.publication import SourceCollector, safe_url
     from research_verify.report_syntax import citation_spans
     from research_verify.source_identity import identity_fields, reconcile_identities
 
@@ -443,13 +443,44 @@ def _compact_citations(
             mapping[index] = entry
             next_index += 1
 
+    for entry in selected:
+        if len(entry["original_indices"]) < 2:
+            continue
+        originals = {index: lookup.find_by_index(int(index)) for index in entry["original_indices"]}
+        manuscript_urls = {
+            index: url for index, source in originals.items()
+            if source.get("_body_version") == "acceptedVersion"
+            and (source.get("fetched_content") or source.get("body"))
+            and (url := safe_url(source.get("_body_url") or source.get("link")))
+        }
+        if manuscript_urls:
+            primary_url = safe_url(entry.get("url") or entry.get("link"))
+            other_urls = {
+                index: url for index, source in originals.items()
+                if (url := manuscript_urls.get(index) or safe_url(source.get("url") or source.get("link")))
+                and url != primary_url
+            }
+            if other_urls:
+                entry["original_urls"] = other_urls
+
     for citation in reversed(citations):
         if not mapping.keys() & set(citation.indices):
             continue
         mapped = [mapping[i] for i in citation.indices if i in mapping]
         indices = dict.fromkeys(mapping[i]["index"] if i in mapping else str(i) for i in citation.indices)
         label = "[" + ", ".join(indices) + "]"
-        if formatter:
+        if formatter and any(source.get("original_urls") for source in mapped):
+            pieces = []
+            for old in citation.indices:
+                source = mapping.get(old)
+                if source is None:
+                    pieces.append(f"[{old}]")
+                    continue
+                href = source.get("original_urls", {}).get(str(old))
+                link_source = {**source, "url": href} if href else source
+                pieces.append(formatter.apply_inline_hyperlinks(f"[{source['index']}]", [link_source]))
+            label = ", ".join(dict.fromkeys(pieces))
+        elif formatter:
             label = formatter.apply_inline_hyperlinks(label, mapped)
         answer = answer[:citation.start] + label + answer[citation.end:]
     return answer, selected
