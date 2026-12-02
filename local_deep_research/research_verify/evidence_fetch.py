@@ -57,6 +57,7 @@ class EvidenceFetcher:
         self.publisher_byline = None
         self.archive_abstract = None
         self.resolved_record = None
+        self.pubmed_summary = None
         self.remaining = requests
         self._read_until = None
         self._reserve_requests = 0
@@ -354,8 +355,10 @@ class EvidenceFetcher:
             article_ids = {item.get("idtype"): item.get("value") for item in row.get("articleids", [])}
             ids = identity_fields({"doi": article_ids.get("doi"), "pmcid": article_ids.get("pmc")})
             title = row.get("title")
-            if isinstance(title, str) and not any(known[k] != ids[k] for k in known.keys() & ids.keys()):
-                summary_title = title.strip()
+            if not row.get("error") and not any(known[k] != ids[k] for k in known.keys() & ids.keys()):
+                self.pubmed_summary = row
+                if isinstance(title, str):
+                    summary_title = title.strip()
             return ids
 
         def europe():
@@ -466,6 +469,7 @@ class EvidenceFetcher:
         self.publisher_byline = None
         self.archive_abstract = None
         self.resolved_record = None
+        self.pubmed_summary = None
         self.open_article_urls = []
         known = identity_fields(source)
         url = source.get("link") or source.get("url") or ""

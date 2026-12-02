@@ -355,6 +355,44 @@ def test_explicit_fetch_registers_pubmed_language_only_with_a_bound_record(
     assert identity_provenance(registered).get("provider") == ("pubmed" if registered_title == title else None)
 
 
+@pytest.mark.parametrize("matching_doi", [True, False])
+def test_explicit_pubmed_metadata_can_establish_language_without_an_abstract(monkeypatch, matching_doi):
+    from local_deep_research.advanced_search_system.tools.fetch import _bibliographic_context, _fetch_paper
+    from research_verify import article_routes
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.source_identity import identity_provenance
+
+    pmid, doi, title = "12345", "10.1000/field-study", "Field studies"
+    row = {"uid": pmid, "title": title, "lang": ["jpn"], "pubtype": ["Journal Article"],
+           "fulljournalname": "Field Research", "pubdate": "2023",
+           "articleids": [{"idtype": "doi", "value": doi if matching_doi else "10.1000/other"}]}
+    hits = []
+
+    def read(client, url, **kwargs):
+        if url.endswith("esummary.fcgi"):
+            hits.append(url)
+            return json.dumps({"result": {pmid: row}})
+        raise TimeoutError("No additional source content")
+
+    monkeypatch.setattr(EvidenceFetcher, "read", read)
+    monkeypatch.setattr(EvidenceFetcher, "permit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
+    sources = collector()
+    ids = {"pmid": pmid, "doi": doi}
+    sources.find_or_add_result({**ids, "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", "title": title}, "fetch")
+    _fetch_paper(sources.find_by_index(1), ids, sources, None, {})
+    registered = sources.find_by_index(1)
+    assert len(hits) == 1 and not registered.get("abstract")
+    if matching_doi:
+        assert identity_provenance(registered)["provider"] == "pubmed"
+        assert registered["language"] == ["jpn"]
+        assert "Publication language: jpn" in _bibliographic_context(registered)
+        assert "Publication types: Journal Article" in _bibliographic_context(registered)
+        assert registered["pubdate"] == "2023" and registered["journal"] == "Field Research"
+    else:
+        assert not registered.get("record_provenance") and not registered.get("language")
+
+
 @pytest.mark.parametrize(("declared", "redirect", "expected"), [
     ("same_article", False, "retrieved_repository_pdf"),
     ("same_article", True, None),

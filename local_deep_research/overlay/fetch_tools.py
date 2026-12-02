@@ -37,7 +37,7 @@ from research_verify.publisher_identity import publisher_url_pii
 from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
 from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
-from research_verify.record_identity import bind_record_provenance
+from research_verify.record_identity import bind_record_provenance, make_record_provenance
 from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
 from research_verify.source_identity import identity_fields, source_kind, url_identifiers
 
@@ -321,9 +321,10 @@ def _bibliographic_context(source):
     import json
 
     rows = []
-    for field, label in (("journal", "Journal"), ("pubdate", "Publication date")):
-        if source.get(field):
-            rows.append(f"{label}: {source[field]}")
+    for field, label in (("journal", "Journal"), ("pubdate", "Publication date"),
+                         ("language", "Publication language"), ("publication_types", "Publication types")):
+        if value := source.get(field):
+            rows.append(f"{label}: {', '.join(map(str, value)) if isinstance(value, list) else value}")
     authors = source.get("authors")
     if authors:
         if isinstance(authors, (list, tuple)) and all(isinstance(name, str) for name in authors):
@@ -394,13 +395,22 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
         if not updated["abstract"] and archive_abstract:
             updated["abstract"] = archive_abstract["text"]
             updated["_abstract_url"] = archive_abstract["url"]
-            receipt = archive_abstract.get("record_provenance")
-            language = archive_abstract.get("language")
-            if receipt and language and not source.get("language") and not source.get("record_provenance"):
-                record = {**source, **updated}
-                ids = identity_fields(record)
-                if bind_record_provenance(record, ids, receipt)["status"] == "confirmed":
-                    updated.update(language=language, record_provenance=receipt)
+        if not source.get("language") and not source.get("record_provenance"):
+            receipt = (archive_abstract or {}).get("record_provenance")
+            language = (archive_abstract or {}).get("language")
+            summary = None if receipt and language else getattr(client, "pubmed_summary", None)
+            if summary:
+                receipt = make_record_provenance("pubmed", summary)
+                language = summary.get("lang")
+            record = {**source, **updated}
+            if (receipt and language
+                    and bind_record_provenance(record, identity_fields(record), receipt)["status"] == "confirmed"):
+                updated.update(language=language, record_provenance=receipt)
+                if summary:
+                    for field, key in (("journal", "fulljournalname"), ("pubdate", "pubdate"),
+                                       ("publication_types", "pubtype")):
+                        if not updated.get(field) and not source.get(field) and (value := summary.get(key)):
+                            updated[field] = value
         if article:
             updated.update(
                 fetched_content=article["body"],
