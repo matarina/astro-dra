@@ -154,6 +154,38 @@ def test_explicit_fetch_attempts_a_skipped_metadata_only_paper_once(monkeypatch,
         access.finish()
 
 
+@pytest.mark.parametrize("article_matches", [True, False])
+def test_publisher_html_preserves_only_the_matching_articles_title(monkeypatch, article_matches):
+    from research_verify import article_routes
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    doi = "10.1000/field-study"
+    link = "https://example.org/articles/field-study"
+    advertised_doi = doi if article_matches else "10.1000/different-paper"
+    title = "A study of temperatures in urban parks"
+    page = (f'<html><head><meta name="citation_doi" content="{advertised_doi}">'
+            f'<meta name="citation_title" content="{title}"></head><body><article>'
+            '<section><h2>Methods</h2><p>' + ("We logged air temperatures under tree canopies. " * 30)
+            + "</p></section></article></body></html>")
+    client = EvidenceFetcher(get=lambda: None, allow_browser=False)
+
+    def read(url, **kwargs):
+        client.final_url = link
+        return page
+
+    monkeypatch.setattr(client, "_resolve_archive_ids", lambda *_: None)
+    monkeypatch.setattr(client, "read", read)
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [])
+    article = client.source_article({"doi": doi, "link": link})
+
+    if article_matches:
+        assert article["title"] == title
+        assert "We logged air temperatures" in article["body"]
+    else:
+        assert article is None
+        assert any(event.get("status") == "identity_mismatch" for event in client.events)
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text

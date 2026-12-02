@@ -394,7 +394,7 @@ def article_graphics(xml, record, pmid=None):
 
 
 
-def publisher_article_ids(page):
+def publisher_article_ids(page, *, article_metadata=None):
     """Read article identifiers and publisher links from bibliographic metadata."""
     from html.parser import HTMLParser
     from .source_identity import identity_fields
@@ -403,13 +403,20 @@ def publisher_article_ids(page):
         def __init__(self):
             super().__init__()
             self.ids, self.links = {}, []
+            self.in_head = False
 
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
+            if tag == "head":
+                self.in_head = True
             if tag == "meta":
                 name = attrs.get("name", "").lower()
                 if name in {"citation_doi", "citation_pmid", "citation_pmcid"}:
                     self.ids[name.removeprefix("citation_")] = attrs.get("content")
+                if name == "citation_title" and article_metadata is not None and self.in_head:
+                    title = " ".join((attrs.get("content") or "").split())
+                    if title:
+                        article_metadata.setdefault("title", title)
                 if name == "citation_fulltext_html_url" and attrs.get("content"):
                     self.links.append(attrs["content"])
             elif tag == "link" and attrs.get("rel") == "canonical":
@@ -422,6 +429,10 @@ def publisher_article_ids(page):
                 href = attrs.get("href", "")
                 if href.startswith("https://"):
                     self.links.append(href)
+
+        def handle_endtag(self, tag):
+            if tag == "head":
+                self.in_head = False
 
     metadata = Metadata()
     metadata.feed(page)

@@ -674,7 +674,8 @@ class EvidenceFetcher:
             except Exception:
                 page = ""
             if page:
-                known = identity_fields(publisher_article_ids(page)[0])
+                html_metadata = {}
+                known, _ = publisher_article_ids(page, article_metadata=html_metadata)
                 if known:
                     # Do not render the same view a second time in the loop.
                     visited.add(canonical_url(final_url))
@@ -683,7 +684,7 @@ class EvidenceFetcher:
                     if text:
                         return {"url": final_url, "body": text[:500_000],
                                 "status": "retrieved_publisher_text",
-                                "version": "publisher_link", "pmcid": pmcid}
+                                "version": "publisher_link", "pmcid": pmcid, **html_metadata}
                     if preview_result:
                         return preview_result
         if not known:
@@ -756,7 +757,8 @@ class EvidenceFetcher:
                 continue
             forbidden = any(event.get("classification_sample") for event in self.events[event_start:])
             kind = public_page_kind(page)
-            actual, _ = publisher_article_ids(page)
+            html_metadata = {}
+            actual, _ = publisher_article_ids(page, article_metadata=html_metadata)
             if known.keys() & actual.keys() and not matches_article(actual):
                 self.events.append({"url": final_url, "status": "identity_mismatch"})
                 continue
@@ -804,12 +806,6 @@ class EvidenceFetcher:
                     continue
                 headed_attempts.add(browser_key)
 
-                def body_ready(html):
-                    ids, _ = publisher_article_ids(html)
-                    if matches_article(ids) and publisher_preview_text(html) is None:
-                        return public_article_body(html, source.get("abstract"))
-                    return ""
-
                 self.events.append({"url": final_url, "status": "render_headed_article", "page_kind": kind})
                 self.remaining -= 1
                 # A publisher challenge only clears after the widget is
@@ -837,16 +833,17 @@ class EvidenceFetcher:
                 if conflicts_with_article(final_url) or canonical_url(final_url) in alternate_urls:
                     self.events.append({"url": final_url, "status": "identity_mismatch"})
                     continue
+                html_metadata = {}
+                actual, _ = publisher_article_ids(page, article_metadata=html_metadata)
                 if kind == "publisher_preview":
-                    actual, _ = publisher_article_ids(page)
                     if not matches_article(actual):
                         self.events.append({"url": final_url, "status": "identity_unverified"})
                         continue
                     text = read_publisher_view(page, final_url, version)
                     if not text:
                         continue
-                if kind == "html":
-                    text = body_ready(page)
+                if kind == "html" and matches_article(actual) and publisher_preview_text(page) is None:
+                    text = public_article_body(page, source.get("abstract"))
                 if not text:
                     self.events.append({"url": final_url, "status": kind if kind != "html" else
                                         "body_or_identity_unavailable"})
@@ -854,7 +851,7 @@ class EvidenceFetcher:
             if not self.publisher_byline:
                 self.publisher_byline = publisher_byline(page, final_url, known)
             return {"url": final_url, "body": text[:500_000], "status": "retrieved_publisher_text",
-                    "version": version, "pmcid": pmcid}
+                    "version": version, "pmcid": pmcid, **html_metadata}
         return preview_result
 
     def supplements(self, pmcid):
