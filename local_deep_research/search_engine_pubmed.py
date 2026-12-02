@@ -12,6 +12,7 @@ from ...security.secure_logging import logger
 from ..rate_limiting import RateLimitError
 from ..search_engine_base import BaseSearchEngine, Exposure, Sensitivity
 from research_verify.retrieval import database_search, service_get, xml_text
+from research_verify.source_relations import pubmed_relations
 
 
 # NCBI serializes canonical Language and Date terms with field tags.
@@ -543,6 +544,8 @@ Topic:
                     continue
 
                 article_metadata: Dict[str, Any] = {}
+                if relations := pubmed_relations(article):
+                    article_metadata["related_articles"] = relations
 
                 # Extract publication types
                 pub_types = []
@@ -1086,6 +1089,8 @@ Topic:
             # Add detailed metadata if available
             if pmid in detailed_metadata:
                 metadata = detailed_metadata[pmid]
+                if relations := metadata.get("related_articles"):
+                    result["related_articles"] = relations
 
                 # Add publication types (e.g., "Clinical Trial", "Meta-Analysis")
                 if "publication_types" in metadata:

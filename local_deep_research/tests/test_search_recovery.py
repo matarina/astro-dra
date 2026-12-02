@@ -71,6 +71,21 @@ def test_pubmed_abstract_and_metadata_reuse_one_real_record_request():
     assert calls[0]["params"]["id"] == "1"
 
 
+def test_pubmed_carries_an_indexed_erratum_into_the_search_record():
+    notice = ('<CommentsCorrectionsList><CommentsCorrections RefType="ErratumIn">'
+              '<PMID>200</PMID><RefSource>doi: 10.1000/notice.</RefSource>'
+              '</CommentsCorrections></CommentsCorrectionsList>')
+    root = ET.fromstring(XML.replace('</MedlineCitation>', notice + '</MedlineCitation>'))
+    engine = engine_class("search_engine_pubmed.py", "PubMedSearchEngine")(
+        get_abstracts=True, get_full_text=False)
+    engine._fetch_article_xml = lambda _: root
+    result, = engine._get_full_content([{"_pmid": "1", "title": "Trial"}])
+    assert result["related_articles"] == [
+        {"relation_type": "erratum_in", "pmid": "200", "doi": "10.1000/notice"},
+    ]
+    assert "Visium did not change" in result["abstract"]
+
+
 def test_pubmed_preserves_explicit_scope_even_with_zero_results():
     cls = engine_class("search_engine_pubmed.py", "PubMedSearchEngine")
     model = SimpleNamespace(invoke=lambda prompt: pytest.fail("Structured query must not be rewritten"))
