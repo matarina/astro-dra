@@ -176,17 +176,31 @@ def layout(report, *, include_env=False, require_entries=False):
     return (blocks, sections, env) if include_env else (blocks, sections)
 
 
-def inline_coordinates(text, env=None, *, wrapped_url_citations=True):
+def inline_coordinates(text, env=None, *, wrapped_url_citations="enclosing"):
     """Protected inline syntax/URLs and numeric links in original coordinates."""
     md = _parser()
     record = {"protected": [], "linked": []}
     # Direct inline parsing avoids newline normalization changing CRLF offsets.
     md.inline.parse(text, md, {**(env or {}), "_report_coordinates": record}, [])
-    for match in _URL.finditer(text):
+    cursor = 0
+    pairs = {"(": ")", "（": "）"}
+    while match := _URL.search(text, cursor):
+        cursor = match.end()
         end = match.end()
         if wrapped_url_citations and match.start():
             opening = text[match.start() - 1]
-            closing = {"(": ")", "（": "）"}.get(opening)
+            if (wrapped_url_citations == "enclosing" and opening not in pairs
+                    and any(close in match[0] for close in pairs.values())):
+                # A parenthetical can contain a description before its URL.
+                stack = []
+                line_start = text.rfind("\n", 0, match.start()) + 1
+                for char in text[line_start:match.start()]:
+                    if char in pairs:
+                        stack.append(char)
+                    elif stack and char == pairs[stack[-1]]:
+                        stack.pop()
+                opening = stack[-1] if stack else ""
+            closing = pairs.get(opening)
             if closing:
                 depth = 1
                 for index in range(match.start(), end):
@@ -197,6 +211,8 @@ def inline_coordinates(text, env=None, *, wrapped_url_citations=True):
                         depth -= 1
                         if depth == 0:
                             end = index
+                            if wrapped_url_citations == "enclosing":
+                                cursor = index + 1
                             break
         while end > match.start() and text[end-1] in ".,;!?。！？":
             end -= 1
@@ -216,7 +232,7 @@ _MIXED_LABEL = re.compile(
 
 
 def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_mixed=True,
-                 wrapped_url_citations=True):
+                 wrapped_url_citations="enclosing"):
     record = inline_coordinates(text, env, wrapped_url_citations=wrapped_url_citations)
     result = list(record["linked"])
     labels = _EXTENDED_NUMERIC_LABEL if extended else NUMERIC_LABEL
@@ -266,7 +282,7 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_m
 
 
 def citation_spans(report, *, require_entries=False, expand_ranges=True, expand_mixed=True,
-                   wrapped_url_citations=True):
+                   wrapped_url_citations="enclosing"):
     blocks, _, env = layout(report, include_env=True, require_entries=require_entries)
     return [Citation(block.start+c.start, block.start+c.end, c.indices)
             for block in blocks for c in citations_in(

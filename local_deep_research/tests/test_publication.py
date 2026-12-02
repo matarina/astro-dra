@@ -52,6 +52,22 @@ def test_publication_links_citations_after_wrapped_bare_urls(prose):
     assert validate_publication(old.content, old.metadata()) == old
 
 
+@pytest.mark.parametrize("body", [
+    "湿地样本（数据表，https://example.org/湿地（北））参见[7]。",
+    "Trees (data at https://example.org/plots_(north))[7].",
+])
+def test_publication_links_references_after_described_urls(body):
+    from research_verify.publication import _publish_report
+
+    result = publish_report(body, [source()])
+    assert result.content == body.replace("[7]", "[[1]](https://doi.org/10.1234/test)")
+    assert validate_publication(result.content, result.metadata()) == result
+
+    old = _publish_report(body, [source()], _schema_version="2.7")
+    assert old.content == body
+    assert validate_publication(old.content, old.metadata()) == old
+
+
 @pytest.mark.parametrize("group", ["[7,9–10]", "【7，9–10】"])
 def test_mixed_reference_lists_preserve_literals_and_legacy_reports(group):
     from research_verify.evidence_flow import review_units
