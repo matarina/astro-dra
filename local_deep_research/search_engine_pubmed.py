@@ -15,28 +15,64 @@ from research_verify.retrieval import database_search, service_get, xml_text
 from research_verify.source_relations import pubmed_relations
 
 
-# NCBI serializes canonical Language and Date terms with field tags.
-# Only withhold hits when the complete executed expression consists of those
-# filters and the submitted query explicitly requested a topical field.
-_PUBMED_TOPIC_TOKEN = re.compile(
-    r'"[^"]*"|\[\s*(?P<topic>ti|title|tiab|title/abstract|tw|text word|mh|mesh|mesh terms)\s*\]'
-    r'|\b(?P<alternative>OR|NOT)\b', re.I,
-)
+# PubMed may discard the topical terms and still return hits for filters.
+_PUBMED_DATE = r'"?\d{4}(?:/\d{1,2}){0,2}"?'
+_PUBMED_DATE_FIELD = r'\[(?:dp|pdat|edat|crdt|mhda|lr|Date - (?:Publication|Create|Entry|MeSH|Modification))\]'
 _PUBMED_FILTER_TERM = re.compile(
-    r'"[^"]+"\[Language\]|(?:\d{4}(?:/\d{1,2}){0,2})(?::\d{4}(?:/\d{1,2}){0,2})?'
-    r'\[Date - (?:Publication|Create|Entry|MeSH|Modification)\]', re.I,
+    r'(?:"[^"]+"|[a-z]+)\s*\[(?:la|language)\]'
+    rf'|(?:{_PUBMED_DATE}\s*(?:{_PUBMED_DATE_FIELD})?\s*:\s*)?'
+    rf'{_PUBMED_DATE}\s*{_PUBMED_DATE_FIELD}', re.I,
 )
+_PUBMED_BARE_YEAR = re.compile(r'(?<![\w/.])(?:"\d{4}"|\d{4})\s*\[All Fields\]', re.I)
+_PUBMED_QUERY_TOKEN = re.compile(r'"[^"]*"|\[[^\]]*\]|[()]|[^\s()"\[\]]+')
 
 
 def _pubmed_interpretation(query, result):
     translated = str(result.get("querytranslation") or "").strip()
     messages = [str(item) for name in ("errorlist", "warninglist")
                 for values in (result.get(name) or {}).values() for item in values if item]
-    tokens = list(_PUBMED_TOPIC_TOKEN.finditer(query))
-    has_topic = any(token["topic"] for token in tokens)
     residual, filters = _PUBMED_FILTER_TERM.subn(" ", translated)
-    metadata_only = filters and re.fullmatch(r"(?:\s|[()]|\b(?:AND|OR|NOT)\b)*", residual, re.I)
-    lost_topic = bool(has_topic and metadata_only)
+    residual = _PUBMED_BARE_YEAR.sub(" ", residual)
+    metadata_only = filters and re.fullmatch(r"(?:[\s()]|\b(?:AND|OR|NOT)\b)*", residual, re.I)
+    lost_topic = False
+    if metadata_only:
+        submitted = _PUBMED_FILTER_TERM.sub(" @ ", query)
+        submitted = _PUBMED_BARE_YEAR.sub(" @ ", submitted)
+        # Evaluate whether the submitted expression has a branch that can
+        # match on filters alone. PubMed evaluates operators left to right.
+        groups = []
+        can_match_filters = None
+        operator = "AND"
+        tokens = _PUBMED_QUERY_TOKEN.findall(submitted)
+        for index, token in enumerate(tokens):
+            if token in {"AND", "OR", "NOT"}:
+                operator = token
+                continue
+            if token == "(":
+                groups.append((can_match_filters, operator))
+                can_match_filters, operator = None, "AND"
+                continue
+            if token == ")":
+                if not groups:
+                    break
+                value = can_match_filters
+                can_match_filters, operator = groups.pop()
+            elif token.startswith("["):
+                continue
+            else:
+                literal = token.strip('"')
+                untagged = index + 1 == len(tokens) or not tokens[index + 1].startswith("[")
+                value = token == "@" or (untagged and len(literal) == 4 and literal.isdecimal())
+            if can_match_filters is None:
+                can_match_filters = value
+            elif operator == "AND":
+                can_match_filters = can_match_filters and value
+            elif operator == "OR":
+                can_match_filters = can_match_filters or value
+            # NOT already has a left-hand query and adds no positive term.
+            operator = "AND"
+        else:
+            lost_topic = not groups and can_match_filters is False
     if not lost_topic and not messages:
         return "", False
     feedback = ""
@@ -45,18 +81,11 @@ def _pubmed_interpretation(query, result):
         feedback = f"PubMed executed: {translated[:1200]} (NCBI reported {count} records)."
     if messages:
         feedback += " PubMed messages: " + " | ".join(messages)[:600]
-    # A disjunction may intentionally admit a metadata-only branch.
-    withhold = lost_topic and not any(token["alternative"] for token in tokens)
     if lost_topic:
-        feedback += " The executed query retained only metadata filters. The submitted topic field was omitted."
-        if withhold:
-            feedback += (" These records were withheld. The topic was required. Retry PubMed with an English "
-                         "indexed topic or MeSH term. The next PubMed query should have this form: "
-                         f"(<indexed topic>) AND ({translated}). Replace <indexed topic> with the article "
-                         "topic. The other clauses are already valid PubMed syntax.")
-        else:
-            feedback += " If this topic is required, use indexed terms and preserve the requested filters."
-    return feedback.strip(), withhold
+        feedback += (" PubMed's executed query lost the required topic and kept only filters "
+                     "or a bare year. These records were withheld. Retry with an indexed topic "
+                     "or MeSH term and preserve the intended date and language filters.")
+    return feedback.strip(), lost_topic
 
 
 def _search_proxy_kwargs() -> dict:

@@ -44,7 +44,12 @@ def engine_class(file, name, **overrides):
           "xml_text": retrieval.xml_text, "epmc_relations": epmc_relations,
           "pubmed_relations": pubmed_relations,
           **overrides}
-    helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_search_proxy_kwargs"]
+    helpers = [node for node in tree.body
+               if ((isinstance(node, ast.FunctionDef)
+                    and node.name in {"_search_proxy_kwargs", "_pubmed_interpretation"})
+                   or (isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id.startswith("_PUBMED_")
+                               for target in node.targets)))]
     exec(compile(ast.Module(body=[*helpers, cls], type_ignores=[]), file, "exec"), ns)
     return ns[name]
 
@@ -84,6 +89,28 @@ def test_pubmed_carries_an_indexed_erratum_into_the_search_record():
         {"relation_type": "erratum_in", "pmid": "200", "doi": "10.1000/notice"},
     ]
     assert "Visium did not change" in result["abstract"]
+
+
+@pytest.mark.parametrize(("query", "executed", "rejected"), [
+    ('(気道炎症[Title] OR 咳[Title]) AND 2025[dp]', "2025[Date - Publication]", True),
+    ('気道炎症 2025 AND 2025[dp]', '"2025"[All Fields] AND 2025[Date - Publication]', True),
+    ('japanese[la] OR 気道炎症[Title]', '"japanese"[Language]', False),
+    ('japanese[la] NOT 気道炎症[Title]', '"japanese"[Language]', False),
+    ('"2024/01/01"[dp]:"2025/12/31"[dp]', "2024/01/01:2025/12/31[Date - Publication]", False),
+    ('asthma[Title] AND 2025[dp]', '"asthma"[Title] AND 2025[Date - Publication]', False),
+    ('2025 AND 2025[dp]', '"2025"[All Fields] AND 2025[Date - Publication]', False),
+    ('2025[PMID] AND 2025[dp]', "2025[Date - Publication]", True),
+])
+def test_pubmed_withholds_results_only_when_a_required_topic_was_lost(query, executed, rejected):
+    response = {"esearchresult": {"querytranslation": executed, "count": "1", "idlist": ["123"]}}
+    cls = engine_class(
+        "search_engine_pubmed.py", "PubMedSearchEngine", safe_get=lambda *args, **kwargs: None,
+        service_get=lambda *args, **kwargs: SimpleNamespace(json=lambda: response, status_code=200),
+        database_search=retrieval.database_search,
+    )
+    engine = cls(get_full_text=False)
+    assert engine._search_pubmed(query) == ([] if rejected else ["123"])
+    assert ("withheld" in engine.pubmed_query_feedback) == rejected
 
 
 def test_pubmed_preserves_explicit_scope_even_with_zero_results():
