@@ -275,6 +275,9 @@ def prepare_article_access(sources, settings, trace):
                 )
                 if proof["status"] == "confirmed":
                     source.update(metadata)
+            if not source.get("title") and article and article["status"] in _BODY_STATES:
+                if title := article.get("title"):
+                    source["title"] = title
         if not _has_abstract(source):
             if abstract := client.archive_abstract:
                 source.update(abstract=abstract["text"], _abstract_url=abstract["url"])

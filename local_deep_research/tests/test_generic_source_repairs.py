@@ -22,7 +22,10 @@ from research_verify.generation import format_source_documents
     ("An unrelated paper", False),
     ("An unrelated paper", True),
 ])
-def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_title, already_verified):
+@pytest.mark.parametrize("title_from_archive", [False, True])
+def test_registration_preserves_only_bound_index_metadata(
+    monkeypatch, original_title, already_verified, title_from_archive,
+):
     from research_verify import article_access
     from research_verify.record_identity import make_record_provenance
     from research_verify.registration_access import RegistrationAccess
@@ -36,10 +39,17 @@ def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_
             "verified": True,
             "record_provenance": make_record_provenance("pubmed", {
                 "uid": "123", "doi": doi, "title": original_title,
+                "articleids": [{"idtype": "pmc", "value": "PMC123"}] if title_from_archive else [],
             }),
         }
 
     def read(client, source):
+        if title_from_archive:
+            return {
+                "body": "Measured summer temperatures.", "status": "retrieved_full_text",
+                "url": f"https://doi.org/{doi}", "title": title,
+                "identifiers": {"pmid": "123", "doi": doi, "pmcid": "PMC123"},
+            }
         client.resolved_record = {
             "source": "MED", "id": "123", "pmid": "123", "doi": doi, "title": title,
         }
@@ -61,7 +71,10 @@ def test_registration_preserves_only_bound_index_metadata(monkeypatch, original_
     assert index == 1 and source["fetched_content"] == "Measured summer temperatures."
     if original_title is None:
         assert source["title"] == title
-        assert identity_provenance(source)["status"] == "confirmed"
+        if title_from_archive:
+            assert source["pmcid"] == "PMC123"
+        else:
+            assert identity_provenance(source)["status"] == "confirmed"
     else:
         assert source["title"] == original_title
         assert "record_provenance" not in source
