@@ -62,6 +62,7 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
         return ledger
     batches, batch, chars = [], {}, 0
     criterion_query = "\n".join(criteria.values())
+    user_request = getattr(handler, "task_question", None) or ""
     for index, block in _source_blocks(documents, criterion_query):
         if index not in reviewable:
             continue
@@ -79,13 +80,20 @@ paper's metadata and original passages. For each source ID and criterion ID,
 return supported, contradicted or unknown. Use one to three short, exact and
 continuous original spans. Put separately located evidence in separate items.
 For a joint criterion, quote evidence for each required method or condition.
+If the request requires those methods or conditions to be combined, the
+evidence must establish the requested relationship within the reported study.
+Separate benchmarks or demonstrations do not establish a combined study.
 Keep the study context. Never combine two nonadjacent spans into one quotation.
+Use the original request to interpret the criteria. Check the purpose and
+design of this work when the request specifies a study type. A tool benchmark,
+protocol, review or secondary analysis can be eligible when requested.
 Authors citing another study does not verify use in this study. Leave unknown
 if absence from a supplied excerpt is the only evidence. Additional requested
 report fields should be checked later and do not determine eligibility.
 Return only JSON {{"checks": [{{"source_id": 1, "criterion_id": 1,
 "status": "supported", "quotes": ["first exact span", "second exact span"]}}]}}.
 
+Original user request: {user_request}
 Criteria: {json.dumps(criteria, ensure_ascii=False)}
 
 Sources:
@@ -108,7 +116,7 @@ Sources:
             quotes = item.get("quotes", [item.get("quote")])
             if type(index) is not int or index not in batch or type(criterion) is not int or criterion not in criteria:
                 continue
-            if status not in ("supported", "contradicted") or not isinstance(quotes, list) or not 1 <= len(quotes) <= 3:
+            if status not in ("supported", "contradicted") or not isinstance(quotes, list) or not quotes:
                 continue
             locations = [{"quote": quote, "source_block_start": start} for quote in quotes
                          if isinstance(quote, str) and quote.strip() and (start := batch[index].find(quote)) >= 0]
@@ -116,7 +124,7 @@ Sources:
                 continue
             result = {"status": status, **locations[0]}
             if len(locations) > 1:
-                result["additional_evidence"] = locations[1:]
+                result["additional_evidence"] = locations[1:3]
             entries = checked.setdefault(index, {})
             if criterion in entries and entries[criterion]["status"] != status:
                 entries[criterion] = {"status": "unknown"}

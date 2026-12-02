@@ -103,6 +103,39 @@ def test_indexed_issue_date_keeps_available_precision_across_providers():
     assert "Date: 2025 Feb 1\n" in collected.results[0]["snippet"]
 
 
+@pytest.mark.parametrize("fourth_quote", ["The trial used two sites.", "A fabricated quotation."])
+def test_eligibility_checker_receives_the_requested_study_relationship(fourth_quote):
+    from research_verify.task_eligibility import assess_eligibility
+
+    question = "Which field trials compared both interventions in the same study?"
+    quote = "The field trial compared treatment A with treatment B."
+    source = {"index": 7, "title": "Field trial", "link": "https://example.org/trial"}
+    evidence = [quote, "Participants were allocated at random.", "The outcome was measured at one year.",
+                "The trial used two sites."]
+    text = " ".join(evidence)
+    document = SimpleNamespace(page_content=text, metadata={**source, "abstract": text})
+    prompts = []
+
+    def reply(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps({"checks": [
+            {"source_id": 7, "criterion_id": 1, "status": "supported", "quotes": [*evidence[:3], fourth_quote]},
+        ]})
+
+    handler = SimpleNamespace(_invoke_text=reply, task_question=question)
+    plan = {"eligibility": [{"criterion": "Field study using interventions A and B"}]}
+    ledger = assess_eligibility(handler, plan, [document], [source], DISABLED, {7})
+    assert len(prompts) == 1
+    assert f"Original user request: {question}" in prompts[0]
+    assert "establish the requested relationship" in prompts[0]
+    if fourth_quote == evidence[3]:
+        assert ledger[7]["status"] == "confirmed"
+        assessment = ledger[7]["criteria"][1]
+        assert [assessment["quote"], *(row["quote"] for row in assessment["additional_evidence"])] == evidence[:3]
+    else:
+        assert ledger[7]["status"] == "pending"
+
+
 def adapter_methods(*names, response=None):
     # Execute the actual overlay methods with a frozen transport. This isolates
     # XML/query behavior from optional upstream app imports, without model calls.
