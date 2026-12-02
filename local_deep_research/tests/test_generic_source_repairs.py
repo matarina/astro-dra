@@ -94,6 +94,31 @@ def test_fetch_distinguishes_pubmed_error_pages_from_evidence(monkeypatch, url, 
         assert sources.find_by_url(url) == 1
 
 
+@pytest.mark.parametrize("heading,registered", [
+    ("# Checking your browser - reCAPTCHA", False),
+    ("# Monitoring browser verification systems", True),
+])
+def test_fetch_distinguishes_pmc_verification_screen_from_article(monkeypatch, heading, registered):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from local_deep_research.content_fetcher import ContentFetcher
+
+    def fetch(self, url, **kwargs):
+        return {"status": "success", "url": url, "title": "",
+                "content": heading + "\n\nDiscussion of reCAPTCHA behavior."}
+
+    monkeypatch.setattr(ContentFetcher, "fetch", fetch)
+    sources = collector()
+    url = "https://pmc.ncbi.nlm.nih.gov/articles/pmid/12345/"
+    message = build_fetch_tool("full", sources).invoke({"url": url})
+
+    if registered:
+        assert "[1]" in message
+        assert sources.find_by_url(url) == 1
+    else:
+        assert "PMC returned a browser verification page" in message
+        assert sources.find_by_url(url) is None
+
+
 def test_markup_roles_do_not_become_name_suffixes_or_disappear():
     text = html_text('Instrument<sup>3</sup>; 10<sup>−3</sup>; H<sub>2</sub>O; Ca<sup>2+</sup>.')
     assert 'Instrument3' not in text and '[superscript:3]' in text

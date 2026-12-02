@@ -581,6 +581,14 @@ def _fetch_raw_content(
                 "PubMed rejected this search-results page request. "
                 "Use the PubMed search tool for the query. This error page cannot establish a result count."
             )
+        if (result.get("status") == "success"
+                and urlsplit(fetched_url).hostname == "pmc.ncbi.nlm.nih.gov"
+                and (result.get("content") or "").lstrip().partition("\n")[0].strip().casefold()
+                == "# checking your browser - recaptcha"):
+            return None, url, (
+                "PMC returned a browser verification page. For a paper, use its registered source "
+                "or search by PMID, PMCID or DOI to obtain the article record."
+            )
 
     return result, url, None
 
