@@ -115,8 +115,10 @@ def test_eligibility_checker_receives_the_requested_study_relationship(fourth_qu
     text = " ".join(evidence)
     document = SimpleNamespace(page_content=text, metadata={**source, "abstract": text})
     prompts = []
+    recorded = {}
 
     def reply(prompt, **kwargs):
+        assert recorded["task_eligibility_request"] == {"source_ids": [7], "prompt": prompt}
         prompts.append(prompt)
         return json.dumps({"checks": [
             {"source_id": 7, "criterion_id": 1, "status": "supported", "quotes": [*evidence[:3], fourth_quote]},
@@ -124,7 +126,7 @@ def test_eligibility_checker_receives_the_requested_study_relationship(fourth_qu
 
     handler = SimpleNamespace(_invoke_text=reply, task_question=question)
     plan = {"eligibility": [{"criterion": "Field study using interventions A and B"}]}
-    ledger = assess_eligibility(handler, plan, [document], [source], DISABLED, {7})
+    ledger = assess_eligibility(handler, plan, [document], [source], SimpleNamespace(record=recorded.__setitem__), {7})
     assert len(prompts) == 1
     assert f"Original user request: {question}" in prompts[0]
     assert "establish the requested relationship" in prompts[0]

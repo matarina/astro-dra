@@ -125,6 +125,7 @@ Criteria: {json.dumps(criteria, ensure_ascii=False)}
 
 Sources:
 """ + "\n\n".join(batch.values())
+        trace.record("task_eligibility_request", {"source_ids": list(batch), "prompt": prompt})
         try:
             response = object_reply(handler._invoke_text(prompt, trace=trace, stage="task_eligibility"))
         except Exception as exc:
