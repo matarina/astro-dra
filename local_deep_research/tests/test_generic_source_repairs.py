@@ -286,6 +286,53 @@ def test_pmc_bibliographic_title_stays_on_one_line_without_changing_body():
     assert "Temperatures beneath\nstreet trees" in body
 
 
+@pytest.mark.parametrize("declared, binding", [(True, "confirmed"), (True, "other_page"),
+                                                (True, "other_title"), (True, "unavailable"),
+                                                (False, "no_field")])
+def test_fetched_web_doi_binds_to_the_declared_page(monkeypatch, declared, binding):
+    from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
+    from local_deep_research.content_fetcher import ContentFetcher
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.source_identity import identity_provenance
+
+    url = "https://repository.example.org/field-study/"
+    doi = "10.1000/preprint"
+    title = "Temperatures beneath street trees"
+    body = "Published version is https://doi.org/10.1000/journal.\n"
+    if declared:
+        body += f"\n## DOI\n\nhttps://doi.org/{doi}\n"
+    record = {
+        "DOI": doi, "type": "posted-content", "subtype": "preprint",
+        "title": [title if binding != "other_title" else "An unrelated article"],
+        "resource": {"primary": {"URL": url if binding != "other_page" else url + "elsewhere/"}},
+    }
+    calls = []
+
+    def read(self, url, **kwargs):
+        calls.append(url)
+        if binding == "unavailable":
+            raise TimeoutError("Registration service unavailable")
+        return json.dumps({"message": record})
+
+    monkeypatch.setattr(EvidenceFetcher, "read", read)
+    monkeypatch.setattr(ContentFetcher, "fetch", lambda self, url, **kwargs: {
+        "status": "success", "url": url, "source_type": "Web Page", "title": title, "content": body,
+    })
+    sources = collector()
+    build_fetch_tool("full", sources).invoke({"url": url})
+    fetched = sources.find_by_index(sources.find_by_url(url))
+    assert fetched["fetched_content"] == body
+    assert calls == ([f"https://api.crossref.org/works/{doi}"] if declared else [])
+    if binding == "confirmed":
+        assert fetched["doi"] == doi
+        assert identity_provenance(fetched)["record_state"] == "preprint"
+        report = publish_report("Observations [1].", [fetched], cfg=VerifyConfig(enable_citation_qc=False))
+        assert report.sources[0].paper_id == f"doi:{doi}"
+        assert report.sources[0].url == url
+    else:
+        assert not fetched.get("doi")
+
+
 @pytest.mark.parametrize("accepted_path", ["paper.pdf", "different.pdf"])
 @pytest.mark.parametrize("mode", ["full", "summary_focus_query"])
 def test_repository_pdf_uses_its_own_record_and_keeps_its_source_index(monkeypatch, accepted_path, mode):

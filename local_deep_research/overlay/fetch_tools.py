@@ -26,6 +26,7 @@ in-strategy implementation, so downstream prompt formatting is unchanged.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -517,6 +518,7 @@ def _fetch_raw_content(
         Return a terminal message directly when no passage processing is needed.
     """
     from local_deep_research.content_fetcher import ContentFetcher
+    from local_deep_research.security.egress.policy import PolicyDeniedError
 
     source = _resolve_citation_reference(url, collector)
     if source is None and hasattr(collector, "find_by_index"):
@@ -609,6 +611,30 @@ def _fetch_raw_content(
             result = fetcher.fetch(url, max_length=CONTENT_MAX_LENGTH)
         fetched_url = result.get("url") or url
         location = urlsplit(fetched_url)
+        if (result.get("status") == "success" and result.get("source_type") == "Web Page"
+                and result.get("title") and not result.get("identity") and not identity_fields(source or {})):
+            # A standalone DOI field can identify the page itself. Ignore DOI
+            # links in the prose, including links to a later published version.
+            doi_fields = re.findall(
+                r"^#{1,6}[ \t]+DOI[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(https://doi\.org/\S+)[ \t]*$",
+                result.get("content") or "", re.I | re.M,
+            )
+            if len(doi_fields) == 1 and (doi := url_identifiers(doi_fields[0]).get("doi")):
+                registry = EvidenceFetcher({**(settings_snapshot or {}), "_egress_context": egress_context},
+                                           seconds=5, requests=1, allow_browser=False)
+                try:
+                    record = json.loads(registry.read(
+                        f"https://api.crossref.org/works/{doi}", request_seconds=4,
+                    )).get("message")
+                    primary_url = ((record.get("resource") or {}).get("primary") or {}).get("URL")
+                except (OSError, ValueError, AttributeError, PolicyDeniedError):
+                    primary_url = None
+                if primary_url and canonical_url(primary_url) == canonical_url(fetched_url):
+                    receipt = make_record_provenance("crossref", record)
+                    binding = {"doi": doi, "link": fetched_url, "title": result["title"],
+                               "record_provenance": receipt}
+                    if identity_provenance(binding)["status"] == "confirmed":
+                        result["identity"] = {"doi": doi, "record_provenance": receipt}
         record_path = re.fullmatch(r"(/(?:id/eprint/)?([0-9]+)/)[0-9]+/[^/]+\.pdf", location.path, re.I)
         if (result.get("status") == "success" and result.get("source_type") == "PDF" and result.get("content")
                 and location.scheme == "https" and (location.hostname or "").startswith("eprints.")
