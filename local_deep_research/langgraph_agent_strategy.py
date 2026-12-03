@@ -388,6 +388,11 @@ class SearchResultsCollector:
             selection.update(minimum=request.minimum_if, operator=request.operator)
         with self._lock:
             prior = self.task_plan.get("registration_jif")
+            order_quote = (request.order_user_quote or "").strip()
+            if request.order and order_quote and order_quote in self.task_question:
+                self.journal_selection.setdefault("order", request.order)
+                metric_request = prior if prior and "minimum" in prior else selection
+                self.journal_selection.setdefault("year", metric_request["year"])
             if prior == selection or (prior and "minimum" in prior):
                 return
             self.task_plan["registration_jif"] = selection

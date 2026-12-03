@@ -21,6 +21,10 @@ class JournalImpactRequest(BaseModel):
         description="Only set for a required numerical cutoff. Omit for display or ranking.")
     operator: Literal[">", ">=", "="] | None = Field(default=None,
         description="Exact cutoff comparison, if requested. Strictly greater is >.")
+    order: Literal["ascending", "descending"] | None = Field(default=None,
+        description="The explicitly requested journal impact factor ordering, independent of a cutoff.")
+    order_user_quote: str | None = Field(default=None,
+        description="Exact words requesting the journal impact factor ordering in the original question.")
 
 
     @model_validator(mode="after")
@@ -69,6 +73,8 @@ Copy each user_quote as one contiguous excerpt from the user message.
   filter papers by journal impact factor. Record this retrieval need even
   before the first candidate paper is found. Supply the requested JIF year
   or "latest". A paper publication year is separate from its JIF year.
+  For an explicit IF order, also set order and order_user_quote in journal_impact,
+  including when the user asks for a cutoff and a sort together.
   For display alone, omit the cutoff in journal_impact.
 - questions: [{question, user_quote}] for facts or fields to extract.
 - requirements: [{requirement, user_quote, status}] for deliverable instructions

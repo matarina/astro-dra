@@ -490,3 +490,52 @@ def test_web_article_does_not_use_website_language_as_publication_language():
     assert source["pubdate"] == "2025-11-28"
     assert "language" not in source
     assert "doi" not in source
+
+
+@pytest.mark.parametrize(("requested", "order", "quote", "expected"), [
+    ("highest to lowest", "descending", "highest to lowest", [2, 1, 3]),
+    ("lowest to highest", "ascending", "lowest to highest", [1, 2, 3]),
+    ("without sorting", "descending", None, [1, 2, 3]),
+    ("without sorting", "descending", "highest first", [1, 2, 3]),
+])
+def test_registration_passes_only_quoted_metric_order_to_eligibility(requested, order, quote, expected):
+    from research_verify.task_eligibility import eligibility_lists
+    from research_verify.task_plan import JournalImpactRequest
+    from test_source_collection import collector
+
+    c = collector()
+    c.task_question = f"Find navigation papers and report JIF, {requested}."
+    c.request_journal_metrics(JournalImpactRequest(user_quote="report JIF", year="2024",
+                                                   order=order, order_user_quote=quote))
+    sources = [{"index": index} for index in (1, 2, 3)]
+    ledger = {index: {"status": "confirmed", "impact_factor": value}
+              for index, value in enumerate((11.7, 18.1, None), 1)}
+
+    assert eligibility_lists(ledger, sources, metric_order=c.journal_selection.get("order"))[0] == expected
+    assert c.task_plan["registration_jif"] == {"year": "2024"}
+    assert "minimum" not in c.journal_selection
+    if quote and quote in c.task_question:
+        assert c.journal_selection == {"year": "2024", "order": order}
+    else:
+        assert not c.journal_selection
+
+
+def test_late_metric_order_keeps_existing_cutoff_and_does_not_repeat_lookup(monkeypatch):
+    from research_verify import jcr_adapter
+    from research_verify.task_plan import JournalImpactRequest
+    from test_source_collection import collector, record
+
+    calls = []
+    monkeypatch.setattr(jcr_adapter, "attach_registration_metric",
+                        lambda _collector, source, selection: calls.append((source["index"], selection)))
+    c = collector()
+    c.task_question = "Find papers with 2024 JIF greater than 10 and rank them highest to lowest."
+    c.add_results([record()])
+    c.request_journal_metrics(JournalImpactRequest(user_quote="2024 JIF greater than 10",
+                                                   year="2024", minimum_if=10, operator=">"))
+    c.request_journal_metrics(JournalImpactRequest(user_quote="rank them highest to lowest",
+                                                   order="descending", order_user_quote="highest to lowest"))
+    cutoff = {"year": "2024", "minimum": 10, "operator": ">"}
+
+    assert c.journal_selection == {**cutoff, "order": "descending"}
+    assert calls == [("1", cutoff)]
