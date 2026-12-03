@@ -73,6 +73,10 @@ def url_identifiers(url):
         match = re.fullmatch(r"/cdsr/doi/(10\.1002/[^/]+)/full/?", path)
         if match and (doi := extract_doi(match[1])):
             return {"doi": doi.casefold()}
+    if host == "iopscience.iop.org":
+        match = re.fullmatch(r"/article/(10\.\d{4,9}/\d{4}-[\dx]{4}/[a-z\d]+)(?:/pdf)?/?", path, re.I)
+        if match:
+            return {"doi": match[1].casefold()}
     if host in {"nature.com", "www.nature.com"}:
         m = re.fullmatch(r"/articles/([^/]+)/?", path)
         if m:

@@ -9,6 +9,35 @@ from research_verify.synthesis_trace import source_snapshot
 from test_generation_grounding import Capture, collector, handler
 
 
+def test_iop_article_and_pdf_routes_reuse_the_doi_without_merging_preprints():
+    from research_verify.config import VerifyConfig
+    from research_verify.publication import publish_report
+    from research_verify.source_identity import identity_provenance, url_identifiers
+
+    doi = "10.1088/2634-4505/abc123"
+    publisher = f"https://iopscience.iop.org/article/{doi}"
+    pdf = publisher + "/pdf"
+    assert url_identifiers(pdf) == {"doi": doi}
+    assert not url_identifiers(publisher + "/unrelated")
+    assert not url_identifiers(publisher.replace("iopscience.iop.org", "example.org"))
+    title = "Measured summer temperatures"
+    proof = make_record_provenance("crossref", {"DOI": doi, "title": [title], "type": "journal-article"})
+    records = [
+        {"index": 1, "link": f"https://doi.org/{doi}", "doi": doi, "title": title, "record_provenance": proof},
+        {"index": 2, "link": publisher, "title": title + " - IOPscience", "record_provenance": proof},
+        {"index": 3, "link": "https://doi.org/10.1000/author-preprint", "publication_types": ["Preprint"]},
+    ]
+    report = publish_report("Journal [1]. Methods [2]. Preprint [3].", records,
+                            cfg=VerifyConfig(enable_citation_qc=False))
+
+    assert len(report.sources) == 2
+    assert report.sources[0].original_indices == [1, 2]
+    assert report.sources[1].paper_id == "doi:10.1000/author-preprint"
+    assert f"Methods [[1]](https://doi.org/{doi})." in report.content
+    conflicting = {**records[1], "title": "Study of another place - IOPscience"}
+    assert identity_provenance(conflicting)["status"] == "conflict"
+
+
 def test_indexed_abstract_type_reaches_writer_and_bibliography():
     from research_verify.publication import publish_report
 

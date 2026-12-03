@@ -141,9 +141,11 @@ def bind_record_provenance(source, source_ids, receipt):
     local = dict(source_ids)
     # A provider index record is stable even when no DOI/PMID is supplied.
     url = str(source.get("link") or source.get("url") or "")
+    host = None
     try:
         parsed = urlsplit(url)
-        if provider == "europepmc" and parsed.hostname in {"europepmc.org", "www.europepmc.org"}:
+        host = parsed.hostname
+        if provider == "europepmc" and host in {"europepmc.org", "www.europepmc.org"}:
             match = re.fullmatch(r"/article/([^/]+)/([^/]+)/?", parsed.path)
             if match:
                 local["epmc_record"] = match[1]+":"+match[2]
@@ -159,6 +161,8 @@ def bind_record_provenance(source, source_ids, receipt):
     if not local or any(key not in ids for key in local):
         return {**evidence, "status": "candidate", "reason": "identifiers_not_all_in_record"}
     local_title, remote_title = _title(source.get("title") or source.get("name")), receipt.get("title")
+    if provider == "crossref" and local.get("doi") and host == "iopscience.iop.org":
+        local_title = local_title.removesuffix(" - IOPscience")
     if local_title and not remote_title:
         return {**evidence, "status": "candidate", "reason": "record_title_unavailable"}
     # Same-ID bibliographic comparison uses the validator's existing cosmetic
