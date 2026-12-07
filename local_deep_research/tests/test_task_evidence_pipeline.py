@@ -42,6 +42,41 @@ def test_semantic_passages_keep_original_locations_for_writer_and_review():
         assert rendered.views[1]["evidence_passages"] == records
 
 
+def test_worksheet_preserves_only_explicit_vertical_group_labels():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from research_verify.supplement_tables import _workbook_text, _worksheet_counts
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Enrollment"
+    sheet.append(["Subject", "Group"])
+    sheet.append(["A", "Control"])
+    sheet.append(["B", None])
+    sheet.append(["C", "Exposure"])
+    sheet.append(["D", None])
+    sheet.append(["E", None])
+    sheet.merge_cells("B2:B3")
+    sheet.merge_cells("B4:B5")
+
+    sparse = book.create_sheet("Sparse")
+    sparse.append(["Measurements"])
+    sparse.merge_cells("A1:B1")
+    sparse.append(["A", "Control"])
+    sparse.append([None, None])
+    sparse.append(["B", None])
+    sparse.merge_cells("B2:B4")
+    raw = BytesIO()
+    book.save(raw)
+    book.close()
+
+    text = _workbook_text(raw.getvalue())
+    enrollment, sparse_range = (text[start:end] for start, end in text.sheet_ranges)
+    assert '"Group": {"Control": 2, "Exposure": 2, "": 1}' in _worksheet_counts(enrollment)
+    assert sparse_range == "Worksheet: Sparse\nRow 1\tMeasurements\nRow 2\tA\tControl\nRow 4\tB\tControl"
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 

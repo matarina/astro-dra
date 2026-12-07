@@ -140,6 +140,8 @@ def supplement_passages(text, question, invoke):
 
 def _workbook_text(raw):
     from openpyxl import load_workbook
+    from openpyxl.utils.cell import range_boundaries
+    from openpyxl.xml.constants import SHEET_MAIN_NS
 
     with ZipFile(BytesIO(raw)) as parts:
         if sum(member.file_size for member in parts.infolist()) > 16_000_000:
@@ -157,14 +159,30 @@ def _workbook_text(raw):
             cols = min(sheet.max_column or 128, 128)
             if sheet.max_column and sheet.max_column > cols:
                 lines.append(f"Only the first {cols} columns are shown.")
+            # The streaming worksheet exposes cell values but skips merge metadata.
+            # Read the explicit vertical spans without loading the whole workbook.
+            vertical_merges = {}
+            with sheet._get_source() as source:
+                for _, element in ET.iterparse(source):
+                    if element.tag == f"{{{SHEET_MAIN_NS}}}mergeCell":
+                        col, first_row, last_col, last_row = range_boundaries(element.attrib["ref"])
+                        if col == last_col and col and col <= cols and first_row and last_row and first_row < last_row:
+                            vertical_merges.setdefault(first_row, {})[col - 1] = last_row
+                    element.clear()
+            merged_values = {}
             for number, row in enumerate(islice(sheet.iter_rows(max_col=cols, values_only=True), 5001), 1):
                 if number == 5001:
                     lines.append("Additional worksheet rows omitted.")
                     break
                 values = ["" if v is None else str(v) for v in row]
-                line = f"Row {number}\t" + "\t".join(values).rstrip("\t")
                 if not any(values):
                     continue
+                for col, last_row in vertical_merges.get(number, {}).items():
+                    merged_values[col] = last_row, values[col]
+                for col, (last_row, value) in merged_values.items():
+                    if number <= last_row and not values[col]:
+                        values[col] = value
+                line = f"Row {number}\t" + "\t".join(values).rstrip("\t")
                 if len(line) + 1 > remaining:
                     lines.append("Additional worksheet content omitted.")
                     break
