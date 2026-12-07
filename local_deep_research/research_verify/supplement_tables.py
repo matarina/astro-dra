@@ -94,7 +94,7 @@ def supplement_passages(text, question, invoke):
 
     if not isinstance(text, SectionedSupplement):
         return semantic_passages(text, question, invoke)
-    if len(text) <= PASSAGE_BUDGET:
+    if len(text) <= PASSAGE_BUDGET or (isinstance(text, WorkbookText) and len(text.sheet_ranges) == 1):
         passages, status = semantic_passages(text, question, invoke)
         return _worksheet_context(text, passages), status
     page_selection = isinstance(text, PdfPages)

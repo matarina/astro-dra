@@ -107,6 +107,65 @@ def test_worksheet_row_counts_exclude_a_title_above_the_headers():
     assert not _worksheet_counts(sheet.replace("Specimen\tRetained", "Specimen\t\tRetained"))
 
 
+@pytest.mark.parametrize("requests", (2, 4))
+def test_europe_pmc_bulk_archive_preserves_workbook_locations(monkeypatch, requests):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from openpyxl import Workbook
+    from research_verify import supplement_tables
+
+    book = Workbook()
+    book.active.append(["Group", "Observation"])
+    book.active.append(["Exposure", 3])
+    raw = BytesIO()
+    book.save(raw)
+    workbook = supplement_tables._workbook_text(raw.getvalue())
+    bulk = BytesIO()
+    with ZipFile(bulk, "w") as package:
+        package.writestr("damaged.xlsx", b"invalid workbook")
+        package.writestr("data.xlsx", raw.getvalue())
+        package.writestr("notes.txt", "The authors describe the groups here.")
+
+    calls = []
+    client = EvidenceFetcher(get=lambda **kwargs: None, requests=requests)
+    monkeypatch.setattr(supplement_tables, "pmc_table_supplements",
+                        lambda *args: iter([("https://example.org/data.xlsx", workbook)]))
+
+    def read(url, **kwargs):
+        calls.append(url)
+        assert kwargs["limit"] == 5_000_000
+        return bulk.getvalue()
+
+    monkeypatch.setattr(client, "read_bytes", read)
+    evidence = list(client.supplements("PMC1"))
+    assert len(calls) == 1
+    assert len(evidence) == 2
+    destination, text = evidence[0]
+    assert destination.endswith("#data.xlsx" if requests == 2 else "/data.xlsx")
+    assert text == workbook and text.sheet_ranges == workbook.sheet_ranges
+    assert evidence[1][1] == "The authors describe the groups here."
+
+
+def test_large_single_worksheet_goes_directly_to_passage_selection(monkeypatch):
+    from research_verify import semantic_evidence, supplement_tables
+
+    original = "Worksheet: Measurements\n" + "Original content from one worksheet.\n" * 400
+    workbook = supplement_tables.WorkbookText([original])
+
+    def read(text, question, invoke):
+        assert text == original
+        return [semantic_evidence._passage(text, 0, 23, question, "partial")], "partial"
+
+    def select_worksheet(prompt):
+        pytest.fail("The only worksheet needs passage selection, not worksheet selection")
+
+    monkeypatch.setattr(semantic_evidence, "semantic_passages", read)
+    passages, status = supplement_tables.supplement_passages(workbook, "Find the measurements", select_worksheet)
+    assert passages[0]["text"] == original[:23]
+    assert status == "partial"
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 

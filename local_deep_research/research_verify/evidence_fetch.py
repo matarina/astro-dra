@@ -972,12 +972,14 @@ class EvidenceFetcher:
         from zipfile import BadZipFile, ZipFile
         from .retrieval import html_text
 
-        from .supplement_tables import pmc_table_supplements, pdf_supplement_text
+        from .supplement_tables import _workbook_text, pmc_table_supplements, pdf_supplement_text
 
         self.permit(engine="europepmc")
-        # Reserve the existing bulk-archive route for other materials.
+        workbooks = set()
         if self.remaining > 2:
-            yield from pmc_table_supplements(self, pmcid)
+            for attachment, text in pmc_table_supplements(self, pmcid):
+                workbooks.add(text)
+                yield attachment, text
         url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/supplementaryFiles"
         try:
             raw = self.read_bytes(url, limit=5_000_000, service="europepmc")
@@ -985,7 +987,7 @@ class EvidenceFetcher:
                 total = 0
                 for info in archive.infolist():
                     suffix = PurePosixPath(info.filename).suffix.casefold()
-                    if suffix not in {".txt", ".csv", ".tsv", ".xml", ".html", ".pdf"}:
+                    if suffix not in {".txt", ".csv", ".tsv", ".xml", ".html", ".pdf", ".xlsx"}:
                         continue
                     if info.file_size > 3_000_000 or total + info.file_size > 8_000_000:
                         continue
@@ -993,12 +995,20 @@ class EvidenceFetcher:
                     body = archive.read(info)
                     if suffix == ".pdf":
                         text = pdf_supplement_text(body)
+                    elif suffix == ".xlsx":
+                        try:
+                            text = _workbook_text(body)
+                        except (OSError, BadZipFile, ValueError, KeyError, RuntimeError, ET.ParseError):
+                            continue
+                        if text in workbooks:
+                            continue
+                        workbooks.add(text)
                     else:
                         text = body.decode("utf-8", errors="replace")
                         if suffix in {".xml", ".html"}:
                             text = html_text(text)
                     if text.strip():
-                        yield f"{url}#{PurePosixPath(info.filename).name}", text if suffix == ".pdf" else text[:150_000]
+                        yield f"{url}#{PurePosixPath(info.filename).name}", text if suffix in {".pdf", ".xlsx"} else text[:150_000]
         except (OSError, ValueError, BadZipFile):
             return
 
