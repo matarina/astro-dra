@@ -563,7 +563,7 @@ class EvidenceFetcher:
         alternate_urls = set()
 
         def conflicts_with_article(url):
-            linked = url_identifiers(url)
+            linked = url_identifiers(url, declared_doi=doi)
             return any(known[k] != linked[k] for k in known.keys() & linked.keys())
 
         def matches_registered_pdf(first_page):
@@ -841,7 +841,7 @@ class EvidenceFetcher:
                 kind = "http_403"
             if not self.browser_interactions and (forbidden or kind == "access_challenge"):
                 self.events.append({"url": final_url, "status": "http_403" if forbidden else kind})
-                if (url == doi_url or matches_article(url_identifiers(final_url))) and (
+                if (url == doi_url or matches_article(url_identifiers(final_url, declared_doi=doi))) and (
                     observed_access_barrier(page) == "human_verification"
                 ):
                     self.events.append({"url": final_url, "status": "publisher_browser_candidate"})
@@ -857,7 +857,7 @@ class EvidenceFetcher:
                 # checks the identity of whatever it lands on. A conflicting
                 # identity still excludes it.
                 trusted = (matched_page or (forbidden and not actual)
-                           or matches_article(url_identifiers(final_url)) or url == doi_url)
+                           or matches_article(url_identifiers(final_url, declared_doi=doi)) or url == doi_url)
                 if not trusted:
                     self.events.append({"url": final_url, "status": "identity_unverified", "page_kind": kind})
                     continue
@@ -1086,7 +1086,7 @@ class EvidenceFetcher:
                                     metadata['doi'] = doi_row[0]
                         if value := metadata.get('doi'):
                             doi = extract_doi(value)
-                            requested_doi = url_identifiers(link).get('doi')
+                            requested_doi = url_identifiers(link, declared_doi=doi).get('doi')
                             if doi and requested_doi and requested_doi != doi:
                                 raise ValueError('Publisher metadata DOI conflicts with the requested article')
                             if doi:
@@ -1099,7 +1099,7 @@ class EvidenceFetcher:
                                 and len(set(filter(None, titles))) == 1 and metadata.get('doi')
                                 and (page_url := canonical_url(link)).startswith('https://')
                                 and page_url == canonical_url(getattr(self, 'final_url', None))
-                                and metadata['doi'] == (url_identifiers(link).get('doi') or
+                                and metadata['doi'] == (url_identifiers(link, declared_doi=metadata['doi']).get('doi') or
                                                         extract_doi(unquote(urlsplit(link).path)))):
                             canonical_links = {canonical_url(urljoin(link, href)) if (href := node['href'].strip()) else ''
                                                for node in head.select('link[rel~="canonical"][href]')}

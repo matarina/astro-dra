@@ -145,7 +145,7 @@ def _inspect_browser(source, client, path):
         if not key or (key in visited and not retrying):
             continue
         visited.add(key)
-        linked = url_identifiers(url)
+        linked = url_identifiers(url, declared_doi=known.get("doi"))
         if any(known[k] != linked[k] for k in known.keys() & linked.keys()):
             continue
         attempt = {"url": url}
@@ -176,7 +176,7 @@ def _inspect_browser(source, client, path):
             continue
         visited.add(canonical_url(final_url))
         ids, _ = publisher_article_ids(page)
-        final_ids = url_identifiers(final_url)
+        final_ids = url_identifiers(final_url, declared_doi=known.get("doi"))
         actual = {**final_ids, **ids}
         common = actual.keys() & known.keys()
         if any(signals[k] != known[k] for signals in (ids, final_ids)

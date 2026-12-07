@@ -1052,8 +1052,10 @@ def supplement(issues, sources, fetcher, *, register, trace, handler=None, quest
         index=int(value) if type(value) is int or isinstance(value,str) and value.isdigit() else None
         if request.get('kind')=='article' and index not in byid:continue
         if request.get('kind') == 'article' and not isinstance(request.get('source_ids'), list):
-            from .source_identity import identity_provenance, url_identifiers
-            requested = url_identifiers(request.get('url'))
+            from .source_identity import explicit_identifiers, identity_provenance, url_identifiers
+            requested = url_identifiers(
+                request.get('url'), declared_doi=explicit_identifiers(byid[index]).get('doi'),
+            )
             if requested:
                 scope = dict.fromkeys([index, *cited_indices(issue.get('statement', ''))])
                 matches = []

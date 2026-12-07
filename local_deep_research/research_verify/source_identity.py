@@ -44,7 +44,8 @@ _REVIEW_TYPES = {"review", "systematic review", "meta-analysis"}
 _SUPPLEMENT_TYPES = {"published erratum", "correction"}
 
 
-def url_identifiers(url):
+def url_identifiers(url, *, declared_doi=None):
+    """Identify an article locator, retaining a declared DOI on a matching suffix."""
     try:
         p = urlsplit(str(url or ""))
     except ValueError:
@@ -80,7 +81,12 @@ def url_identifiers(url):
     if host in {"nature.com", "www.nature.com"}:
         m = re.fullmatch(r"/articles/([^/]+)/?", path)
         if m:
-            doi = extract_doi("10.1038/" + m[1].removesuffix(".pdf"))
+            suffix = m[1].removesuffix(".pdf")
+            # This route contains the suffix only. Nature also hosts articles
+            # registered under other DOI prefixes.
+            if declared_doi and declared_doi.partition("/")[2].casefold() == suffix.casefold():
+                return {"doi": declared_doi}
+            doi = extract_doi("10.1038/" + suffix)
             if doi:
                 return {"doi": doi.casefold()}
     if host in {"link.springer.com", "link.springernature.com"} or host.endswith(".biomedcentral.com"):
@@ -264,7 +270,7 @@ def identity_provenance(source: dict) -> dict:
         return {"status": "missing", "reason": "source_not_mapping"}
     ids = identity_fields(source)
     explicit = explicit_identifiers(source)
-    linked = url_identifiers(source.get("link") or source.get("url"))
+    linked = url_identifiers(source.get("link") or source.get("url"), declared_doi=explicit.get("doi"))
     if any(explicit[key] != linked[key] for key in explicit.keys() & linked.keys()):
         return {"status": "conflict", "reason": "explicit_identifier_url_conflict",
                 "scope": "bibliographic_metadata_only"}
@@ -393,7 +399,7 @@ def explicit_identifiers(source):
 
 def identity_fields(source):
     explicit = explicit_identifiers(source)
-    inferred = url_identifiers(source.get("link") or source.get("url"))
+    inferred = url_identifiers(source.get("link") or source.get("url"), declared_doi=explicit.get("doi"))
     # Contradictory metadata cannot establish an alias to the linked paper.
     if any(explicit[k] != inferred[k] for k in explicit.keys() & inferred.keys()):
         return explicit

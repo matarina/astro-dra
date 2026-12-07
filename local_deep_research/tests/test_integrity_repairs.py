@@ -681,6 +681,38 @@ def test_web_loading_shell_with_no_index_match_does_not_run_a_blank_search(domai
     assert Replay(get=True, allow_browser=False).web("", domain=domain, url=url) == []
 
 
+@pytest.mark.parametrize("suffix_matches", [True, False])
+def test_web_reads_declared_doi_on_prefixless_article_route(suffix_matches):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    article_suffix = "s41599-024-03983-6"
+    doi = "10.1057/" + (article_suffix if suffix_matches else "s41599-024-03984-5")
+    url = "https://www.nature.com/articles/" + article_suffix
+
+    class Replay(EvidenceFetcher):
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            return (
+                f'<html><head><meta name="citation_doi" content="{doi}">'
+                '<meta name="citation_title" content="Field survey"></head>'
+                '<body><p>Water levels were measured.</p></body></html>'
+            ).encode()
+
+        def record(self, identifiers):
+            return None
+
+        def _lookup_pubmed_record(self, reference):
+            return None
+
+    records = Replay(get=True, allow_browser=False).web("", url=url)
+    if suffix_matches:
+        source, = records
+        assert source["doi"] == doi
+        assert "Water levels were measured." in source["fetched_content"]
+    else:
+        assert records == []
+
+
 def test_web_article_keeps_static_article_body_with_javascript_notice():
     from research_verify.evidence_fetch import EvidenceFetcher
 

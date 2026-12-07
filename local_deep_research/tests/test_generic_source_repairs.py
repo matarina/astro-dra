@@ -698,6 +698,16 @@ def test_identity_uses_only_known_article_url_structure(url, expected):
     assert identity_fields({'link': url}) == expected
 
 
+def test_doi_prefix_from_record_matches_nature_article_suffix():
+    from research_verify.source_identity import identity_provenance
+
+    article = {'link': 'https://www.nature.com/articles/s41599-024-03983-6',
+               'doi': '10.1057/s41599-024-03983-6'}
+    other = {**article, 'doi': '10.1057/s41599-024-03984-5'}
+    assert identity_provenance(article)['status'] == 'candidate'
+    assert identity_provenance(other)['reason'] == 'explicit_identifier_url_conflict'
+
+
 def test_fetch_reuses_existing_article_and_keeps_acquired_text():
     c = collector()
     hits = [{'title': 'Study', 'doi': '10.1038/s41467-024-54715-y', 'pmid': '12345',
