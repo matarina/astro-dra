@@ -16,7 +16,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from .retrieval import html_text, xml_text, academic_snippet, epmc_contributors, pace
 from .pmc_identity import article_abstract, article_text
 from .source_identity import identity_fields, identity_provenance, reconcile_identities, source_kind
-from .publisher_identity import normalized_pii, publisher_url_pii, source_piis
+from .publisher_identity import nature_article_slug, normalized_pii, publisher_url_pii, source_piis
 from .textutil import extract_doi, normalize_title, publication_date_bounds
 from .source_relations import epmc_relations
 from .record_identity import make_record_provenance
@@ -470,7 +470,7 @@ class EvidenceFetcher:
     def _source_article(self, source):
         """Read a body from the paper's identifiers and authoritative links."""
         from urllib.parse import quote
-        from .pmc_identity import publisher_article_ids, publisher_byline, publisher_html_view, publisher_preview_text
+        from .pmc_identity import nature_article_metadata, publisher_article_ids, publisher_byline, publisher_html_view, publisher_preview_text
 
         self.publisher_byline = None
         self.archive_abstract = None
@@ -480,6 +480,8 @@ class EvidenceFetcher:
         self.open_article_urls = []
         known = identity_fields(source)
         url = source.get("link") or source.get("url") or ""
+        slug = nature_article_slug(url) if not known else None
+        nature_view = f"https://www.nature.com/articles/{slug}" if slug else None
         landing_view = sciencedirect_view(url)
         publisher_metadata = {}
         if landing_view:
@@ -511,7 +513,7 @@ class EvidenceFetcher:
                 known = identity_fields(publisher_article_ids(raw.decode("utf-8", "replace"))[0])
             except (OSError, ValueError):
                 known = {}
-        if not known and not landing_view:
+        if not known and not (landing_view or nature_view):
             return None
         if not known.get("pmcid"):
             proof = identity_provenance(source)
@@ -521,7 +523,7 @@ class EvidenceFetcher:
                     known["pmcid"] = pmcid
         self.resolved_record = {**publisher_metadata, **known} or None
         record = None
-        if not known.get("pmcid"):
+        if known and not known.get("pmcid"):
             total_deadline = self._read_until
             self._read_until = min(total_deadline, time.monotonic() + min(6, self.seconds_left / 2))
             self._reserve_requests = min(2, self.remaining // 2)
@@ -558,6 +560,8 @@ class EvidenceFetcher:
         preprint = source_kind(source) == "preprint" or (record or {}).get("source") == "PPR"
         registered_title = normalize_title(source.get("title") or (record or {}).get("title"))
         linked_views = []
+        if nature_view:
+            linked_views.append((nature_view, "publisher_link", False))
         if landing_view and identity_fields(source) == {}:
             linked_views.append((landing_view, "publisher_link", False))
         alternate_urls = set()
@@ -724,7 +728,7 @@ class EvidenceFetcher:
                                 "version": "publisher_link", "pmcid": pmcid, **html_metadata}
                     if preview_result:
                         return preview_result
-        if not known:
+        if not known and not nature_view:
             return None
 
         def matches_article(ids):
@@ -822,7 +826,23 @@ class EvidenceFetcher:
             forbidden = any(event.get("classification_sample") for event in self.events[event_start:])
             kind = public_page_kind(page)
             html_metadata = {}
-            actual, _ = publisher_article_ids(page, article_metadata=html_metadata)
+            if not known and nature_view:
+                if forbidden or kind not in {"html", "publisher_preview"}:
+                    continue
+                resolved = nature_article_metadata(page, nature_view, final_url)
+                if not resolved:
+                    self.events.append({"url": final_url, "status": "identity_unverified"})
+                    continue
+                actual = identity_fields(resolved)
+                known.update(actual)
+                doi = known["doi"]
+                pmcid = known.get("pmcid")
+                doi_url = f"https://doi.org/{quote(doi, safe='/')}"
+                self.resolved_record = resolved
+                html_metadata = {"title": resolved["title"], "identifiers": actual}
+                self.events.append({"url": final_url, "status": "publisher_locator_matched"})
+            else:
+                actual, _ = publisher_article_ids(page, article_metadata=html_metadata)
             if known.keys() & actual.keys() and not matches_article(actual):
                 self.events.append({"url": final_url, "status": "identity_mismatch"})
                 continue
@@ -1000,6 +1020,7 @@ class EvidenceFetcher:
 
         from .article_routes import page_kind
         from .headed_article import observed_access_barrier
+        from .pmc_identity import nature_article_metadata
         from .source_identity import canonical_url, url_identifiers
 
         from .original_reference import bounded_pdf_text
@@ -1089,6 +1110,9 @@ class EvidenceFetcher:
                             requested_doi = url_identifiers(link, declared_doi=doi).get('doi')
                             if doi and requested_doi and requested_doi != doi:
                                 raise ValueError('Publisher metadata DOI conflicts with the requested article')
+                            if (doi and nature_article_slug(link)
+                                    and not nature_article_metadata(html, link, getattr(self, 'final_url', link))):
+                                raise ValueError('Publisher metadata does not identify the requested article')
                             if doi:
                                 metadata['doi'] = doi
                             else:

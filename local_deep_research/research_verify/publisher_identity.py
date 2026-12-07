@@ -1,6 +1,20 @@
-"""Exact serial PIIs in publisher article routes and bibliographic records."""
+"""Article locators in publisher URLs and bibliographic records."""
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
+
+
+def nature_article_slug(url):
+    """Read the article path component from a Nature HTML or PDF locator."""
+    try:
+        parsed = urlsplit(str(url or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    if (parsed.scheme not in {"http", "https"} or parsed.username or parsed.password
+            or host not in {"nature.com", "www.nature.com"}):
+        return None
+    match = re.fullmatch(r"/articles/([a-z0-9][a-z0-9._-]*)/?", unquote(parsed.path), re.I)
+    return match[1].removesuffix(".pdf") if match else None
 
 
 def normalized_pii(value):

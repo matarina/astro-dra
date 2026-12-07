@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, urlencode, unquote, urlunsplit, urlsplit
 
-from .publisher_identity import publisher_url_pii
+from .publisher_identity import nature_article_slug, publisher_url_pii
 from .textutil import extract_doi
 
 FIELDS = ("doi", "pmid", "pmcid")
@@ -79,16 +79,9 @@ def url_identifiers(url, *, declared_doi=None):
         if match:
             return {"doi": match[1].casefold()}
     if host in {"nature.com", "www.nature.com"}:
-        m = re.fullmatch(r"/articles/([^/]+)/?", path)
-        if m:
-            suffix = m[1].removesuffix(".pdf")
-            # This route contains the suffix only. Nature also hosts articles
-            # registered under other DOI prefixes.
-            if declared_doi and declared_doi.partition("/")[2].casefold() == suffix.casefold():
-                return {"doi": declared_doi}
-            doi = extract_doi("10.1038/" + suffix)
-            if doi:
-                return {"doi": doi.casefold()}
+        slug = nature_article_slug(url)
+        if slug and declared_doi and declared_doi.partition("/")[2].casefold() == slug.casefold():
+            return {"doi": declared_doi}
     if host in {"link.springer.com", "link.springernature.com"} or host.endswith(".biomedcentral.com"):
         route = r"articles?|protocol|chapter" if host in {"link.springer.com", "link.springernature.com"} else r"articles?"
         m = re.fullmatch(rf"/(?:{route})/(10\.\d{{4,9}}/[^/]+)/?", path)
@@ -195,7 +188,8 @@ def source_kind(source: dict) -> str:
         return "pmc_record"
     if host in {"doi.org", "dx.doi.org"} or "doi" in content_type:
         return "doi_record"
-    if source.get("publication_types") or source.get("journal") or source.get("pmid") or publisher_url_pii(url):
+    if (source.get("publication_types") or source.get("journal") or source.get("pmid")
+            or publisher_url_pii(url) or nature_article_slug(url)):
         return "publisher_article"
     if engine in {"pubmed", "europepmc", "europe pmc"}:
         return "academic_record"

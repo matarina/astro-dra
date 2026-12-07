@@ -89,7 +89,7 @@ class RegistrationAccess:
                         if (acquired_ids and identity_provenance(source)["status"] != "conflict"
                                 and all(current_ids[key] == acquired_ids[key] for key in shared)):
                             additions = {key: value for key, value in acquired_ids.items() if not source.get(key)}
-                            if shared and not source.get("title") and (title := result.get("title")):
+                            if not source.get("title") and (title := result.get("title")):
                                 additions["title"] = title
                             if shared:
                                 for field in ("pubdate", "epubdate"):

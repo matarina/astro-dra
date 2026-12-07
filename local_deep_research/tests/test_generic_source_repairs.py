@@ -684,7 +684,7 @@ def test_typed_article_reference_remains_distinct_from_math_superscript():
 
 
 @pytest.mark.parametrize('url,expected', [
-    ('https://www.nature.com/articles/s41467-024-54715-y?utm_source=test', {'doi': '10.1038/s41467-024-54715-y'}),
+    ('https://www.nature.com/articles/s41467-024-54715-y?utm_source=test', {}),
     ('https://doi.org/10.1000/Example', {'doi': '10.1000/example'}),
     ('https://pubmed.ncbi.nlm.nih.gov/12345/', {'pmid': '12345'}),
     ('https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/', {'pmcid': 'PMC12345'}),
@@ -699,13 +699,48 @@ def test_identity_uses_only_known_article_url_structure(url, expected):
 
 
 def test_doi_prefix_from_record_matches_nature_article_suffix():
-    from research_verify.source_identity import identity_provenance
+    from research_verify.source_identity import identity_provenance, source_kind, url_identifiers
 
     article = {'link': 'https://www.nature.com/articles/s41599-024-03983-6',
                'doi': '10.1057/s41599-024-03983-6'}
-    other = {**article, 'doi': '10.1057/s41599-024-03984-5'}
     assert identity_provenance(article)['status'] == 'candidate'
-    assert identity_provenance(other)['reason'] == 'explicit_identifier_url_conflict'
+    assert url_identifiers(article['link'], declared_doi=article['doi']) == {'doi': article['doi']}
+    assert not url_identifiers(article['link'], declared_doi='10.1057/s41599-024-03984-5')
+    assert source_kind({'link': article['link']}) == 'publisher_article'
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+def test_url_only_nature_read_binds_the_landing_pages_own_doi(redirected):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    url = "https://www.nature.com/articles/palcomms20146"
+    final = "https://www.nature.com/articles/other-paper" if redirected else url
+    doi = "10.1057/palcomms.2014.6"
+    calls = []
+    paragraph = (
+        "The researchers recorded water levels at twelve survey sites. "
+        "Each observation was paired with an independent soil sample."
+    )
+
+    class Replay(EvidenceFetcher):
+        def read(self, requested_url, **options):
+            calls.append(requested_url)
+            assert requested_url == url
+            self.final_url = final
+            return f"""<html><head><link rel="canonical" href="{final}">
+            <meta name="citation_title" content="Article record">
+            <meta name="citation_doi" content="{doi}"></head>
+            <body><article><h2>Methods</h2><p>{paragraph}</p></article></body></html>"""
+
+    reader = Replay(get=True, allow_browser=False)
+    article = reader.source_article({"link": url})
+    assert calls == [url]
+    if redirected:
+        assert article is None
+        assert not reader.resolved_record
+    else:
+        assert article["identifiers"] == {"doi": doi}
+        assert paragraph in article["body"]
 
 
 def test_fetch_reuses_existing_article_and_keeps_acquired_text():
@@ -714,7 +749,8 @@ def test_fetch_reuses_existing_article_and_keeps_acquired_text():
              'link': 'https://pubmed.ncbi.nlm.nih.gov/12345/', 'abstract': 'Original abstract.'}]
     c.add_results(hits)
     n = c.find_or_add_result({'title': 'Study | Publisher',
-          'link': 'https://www.nature.com/articles/s41467-024-54715-y', 'fetched_content': 'Acquired original methods.'}, 'fetch')
+          'link': 'https://www.nature.com/articles/s41467-024-54715-y',
+          'doi': '10.1038/s41467-024-54715-y', 'fetched_content': 'Acquired original methods.'}, 'fetch')
     assert n == 1 and len(c.results) == 1
     assert c.results[0]['abstract'] == 'Original abstract.'
     assert c.results[0]['fetched_content'] == 'Acquired original methods.'

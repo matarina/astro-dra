@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from .evidence_fetch import EvidenceFetcher, from_epmc
 from .headed_article import observed_access_barrier, public_article_body, publisher_backmatter_only
-from .pmc_identity import publisher_article_ids, publisher_html_view, publisher_preview_text
+from .pmc_identity import nature_article_metadata, publisher_article_ids, publisher_html_view, publisher_preview_text
 from .public_browser import MAX_WAIT, fetch_page
 from .record_identity import bind_record_provenance
 from .source_evidence import _body_available
@@ -176,6 +176,14 @@ def _inspect_browser(source, client, path):
             continue
         visited.add(canonical_url(final_url))
         ids, _ = publisher_article_ids(page)
+        if not known and kind in {"html", "rendered_page", "publisher_preview"}:
+            locator_record = nature_article_metadata(page, url, final_url)
+            if locator_record:
+                ids = identity_fields(locator_record)
+                known.update(ids)
+                source.update(ids)
+                if not source.get("title"):
+                    source["title"] = locator_record["title"]
         final_ids = url_identifiers(final_url, declared_doi=known.get("doi"))
         actual = {**final_ids, **ids}
         common = actual.keys() & known.keys()
@@ -269,7 +277,8 @@ def prepare_article_access(sources, settings, trace):
         shared = known.keys() & resolved.keys()
         pii_checked = any(event.get("status") == "pii_matched" for event in client.events)
         index_record = from_epmc(client.resolved_record) if client.resolved_record else None
-        if (resolved and (shared or pii_checked) and identity_provenance(source)["status"] != "conflict"
+        locator_checked = any(event.get("status") == "publisher_locator_matched" for event in client.events)
+        if (resolved and (shared or pii_checked or locator_checked) and identity_provenance(source)["status"] != "conflict"
                 and all(known[key] == resolved[key] for key in shared)):
             source.update({key: value for key, value in resolved.items() if not source.get(key)})
             if index_record and not source.get("record_provenance"):
@@ -283,8 +292,9 @@ def prepare_article_access(sources, settings, trace):
                 )
                 if proof["status"] == "confirmed":
                     source.update(metadata)
-            if not source.get("title") and article and article["status"] in _BODY_STATES:
-                if title := article.get("title"):
+            if not source.get("title"):
+                title = (article or {}).get("title") or (client.resolved_record or {}).get("title")
+                if title:
                     source["title"] = title
         if not _has_abstract(source):
             if abstract := client.archive_abstract:

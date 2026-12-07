@@ -494,6 +494,36 @@ def publisher_article_ids(page, *, article_metadata=None):
     return identity_fields(metadata.ids), metadata.links
 
 
+def nature_article_metadata(page, requested_url, final_url):
+    """Read the DOI and title declared by the same Nature article landing page."""
+    from bs4 import BeautifulSoup, SoupStrainer
+    from urllib.parse import urljoin, urlsplit
+
+    from .publisher_identity import nature_article_slug
+    from .source_identity import url_identifiers
+    from .textutil import extract_doi
+
+    slug = nature_article_slug(requested_url)
+    if not slug or slug != nature_article_slug(final_url) or urlsplit(final_url).scheme != "https":
+        return {}
+    head = BeautifulSoup(page, "html.parser", parse_only=SoupStrainer("head"))
+    declared = {extract_doi(node["content"])
+                for node in head.select('meta[name="citation_doi"][content]')}
+    metadata = {}
+    identifiers, _ = publisher_article_ids(str(head), article_metadata=metadata)
+    doi = identifiers.get("doi")
+    if not doi or declared != {doi} or not metadata.get("title"):
+        return {}
+    if not url_identifiers(final_url, declared_doi=doi):
+        # Older article slugs can differ from the DOI suffix. Require the
+        # publisher's own canonical link to identify the retrieved landing page.
+        canonical = {nature_article_slug(urljoin(final_url, node["href"]))
+                     for node in head.select('link[rel~="canonical"][href]')}
+        if canonical != {slug}:
+            return {}
+    return {**metadata, **identifiers}
+
+
 def publisher_byline(page, url, known):
     """Retain ordered contributor fields from the matching article's HTML head."""
     from bs4 import BeautifulSoup, SoupStrainer

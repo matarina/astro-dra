@@ -35,7 +35,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 from loguru import logger
 from research_verify.pmc_identity import reference_navigation
-from research_verify.publisher_identity import publisher_url_pii
+from research_verify.publisher_identity import nature_article_slug, publisher_url_pii
 from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
 from research_verify.article_routes import pmc_search_url
 from research_verify.generation import page_excerpts
@@ -535,6 +535,12 @@ def _fetch_raw_content(
             url,
             "PMC search listing. Select an article using its PMID, PMCID or DOI.",
         )
+    if source is None and nature_article_slug(url) and hasattr(collector, "find_or_add_result"):
+        # Resolve the publisher's DOI before assigning a citation number.
+        return _fetch_paper(
+            {"link": url, "_registration_access": "not_requested"},
+            {}, collector, egress_context, settings_snapshot,
+        )
     if is_listing or source is None:
         ids = listed_ids or url_identifiers(url)
         if (ids or publisher_url_pii(url)) and hasattr(collector, "find_or_add_result"):
@@ -555,7 +561,8 @@ def _fetch_raw_content(
     from research_verify.registration_access import registration_only
     from research_verify.article_access import is_paper
     managed = bool(registration_only() and source and is_paper(source))
-    if source and (managed or identity_fields(source) or publisher_url_pii(source.get("link") or source.get("url"))):
+    source_url = (source or {}).get("link") or (source or {}).get("url")
+    if source and (managed or identity_fields(source) or publisher_url_pii(source_url) or nature_article_slug(source_url)):
         from contextlib import nullcontext
 
         lock = (

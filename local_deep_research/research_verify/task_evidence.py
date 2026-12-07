@@ -56,6 +56,9 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             if article:
                 raw, url = article["body"], article["url"]
                 pmcid = article.get("pmcid") or pmcid
+                for key, value in (article.get("identifiers") or {}).items():
+                    if not source.get(key):
+                        source[key] = value
                 source.update(fetched_content=raw, _body_url=url, _body_acquisition=article["status"],
                               _body_references=article.get("references", {}),
                               _archive_supplements=article.get("archive_supplements", {}),
