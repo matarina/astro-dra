@@ -530,7 +530,8 @@ def apply_review(answer, issues, material):
             if len(matches)==1:destination=matches[0]
             prefix=answer[:answer.find(statement)] if isinstance(statement,str) and statement in answer else ''
             ancestors=heading_path(prefix,len(prefix))
-            if destination in ancestors:destination=None
+            if destination in ancestors or matches == [statement]:
+                destination = None
         if replacement==statement and not destination:can_apply=False
         if destination and (not isinstance(destination,str) or not re.fullmatch(r'#{1,6} .+',destination)
                             or destination in (statement or '')

@@ -225,6 +225,27 @@ def test_same_or_parent_heading_does_not_move_a_correct_statement():
         assert out==text and not applied
 
 
+def test_confirmed_heading_replacement_keeps_its_section_in_place():
+    from research_verify.evidence_flow import confirm_repairs
+
+    heading = '## Fixed stations [7]'
+    replacement = '## Mobile observations [7]'
+    report = f'{heading}\n\nThe recordings were analyzed [7].\n\n## Next section\n\nOther text.'
+    quote = 'We recorded measurements from mobile observations.'
+    material = format_source_documents([doc(7, quote)])
+    issue = {'statement': heading, 'replacement': replacement, 'source_id': 7,
+             'status': 'contradiction', 'evidence_quote': quote, 'destination_heading': heading}
+    reply = json.dumps({'decisions': [{'candidate_index': 0, 'replacement_supported': True,
+                                      'original_supported': False, 'same_analysis': True}]})
+    reviewer = SimpleNamespace(_invoke_text=lambda *args, **kwargs: reply)
+
+    revised, applied, pending = confirm_repairs(reviewer, report, [issue], material, 'Question', DISABLED)
+
+    assert revised == report.replace(heading, replacement, 1)
+    assert len(applied) == 1 and applied[0]['destination_heading'] is None
+    assert pending == []
+
+
 def test_review_groups_preserve_uncited_assertions_and_table_context():
     text='## Group A\n\nA categorical statement.\n\n| Measure | Finding |\n| --- | --- |\n| A | Observed [7]. |\n'
     groups=review_claim_groups(text,[doc(7,'Evidence.')],[{'index':7}],'Question',60000)
