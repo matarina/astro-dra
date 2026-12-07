@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 import os
 import time
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .retrieval import html_text, xml_text, academic_snippet, epmc_contributors, pace
 from .pmc_identity import article_abstract, article_text
@@ -998,7 +998,7 @@ class EvidenceFetcher:
         from bs4 import BeautifulSoup, SoupStrainer
 
         from .headed_article import observed_access_barrier
-        from .source_identity import url_identifiers
+        from .source_identity import canonical_url, url_identifiers
 
         from .original_reference import bounded_pdf_text
 
@@ -1047,12 +1047,11 @@ class EvidenceFetcher:
                         if observed_access_barrier(html) in {'human_verification', 'cookie_required'}:
                             raise ValueError('Access barrier')
                         text = html_text(html)
-                        head = BeautifulSoup(html, 'html.parser', parse_only=SoupStrainer(['title','meta']))
+                        head = BeautifulSoup(html, 'html.parser', parse_only=SoupStrainer(['title', 'meta', 'link']))
                         # Publishers may follow the original title with a translated title.
-                        for node in head.select('meta[name="citation_title"][content]'):
-                            title = html_text(node['content']).strip()
-                            if title:
-                                break
+                        titles = [html_text(node['content']).strip()
+                                  for node in head.select('meta[name="citation_title"][content]')]
+                        title = next((value for value in titles if value), '')
                         if title:
                             title_from_article = True
                             fields = (('citation_doi', 'doi'), ('citation_journal_title', 'journal'),
@@ -1090,6 +1089,21 @@ class EvidenceFetcher:
                                 metadata['doi'] = doi
                             else:
                                 metadata.pop('doi')
+                        # Keep the declaration tied to the article page, not a
+                        # search snippet, locale, or DOI mentioned in the prose.
+                        if (metadata.get('language') and metadata.get('journal') and metadata.get('pubdate')
+                                and len(set(filter(None, titles))) == 1 and metadata.get('doi')
+                                and (page_url := canonical_url(link)).startswith('https://')
+                                and page_url == canonical_url(getattr(self, 'final_url', None))
+                                and metadata['doi'] == (url_identifiers(link).get('doi') or
+                                                        extract_doi(unquote(urlsplit(link).path)))):
+                            canonical_links = {canonical_url(urljoin(link, href)) if (href := node['href'].strip()) else ''
+                                               for node in head.select('link[rel~="canonical"][href]')}
+                            if canonical_links == {page_url}:
+                                metadata['_publisher_language'] = {
+                                    'code': metadata['language'], 'doi': metadata['doi'],
+                                    'url': page_url, 'title': title,
+                                }
                         if value := metadata.get('pubdate'):
                             metadata['pubdate'] = value.replace('/', '-')
                         if value := metadata.get('abstract'):
@@ -1172,6 +1186,8 @@ def register_source(sources, source, register=None):
         old = identity_fields(existing)
         same_url = bool(source.get('link') and (existing.get('link') or '').rstrip('/') == source['link'].rstrip('/'))
         if (same_url or ids and any(old.get(k) == v for k,v in ids.items())) and not any(old[k] != ids[k] for k in old.keys() & ids.keys()):
+            if same_url and (language := source.get('_publisher_language')):
+                existing.setdefault('_publisher_language', language)
             return existing
     index = register(source, 'evidence_supplement') if register else max([int(s['index']) for s in sources] + [0]) + 1
     for existing in sources:

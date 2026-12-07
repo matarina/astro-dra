@@ -22,7 +22,7 @@ _SOURCE_FIELDS = ("index", "title", "link", "url", "doi", "pmid", "pmcid", "jour
                   "issn", "eissn", "essn",
                   "journal_volume", "journal_issue",
                   "journal_ref", "pubdate", "publication_date", "year", "authors", "authors_by_affiliation", "publisher_byline",
-                  "language", "languages", "lang", "platform", "technology",
+                  "language", "languages", "lang", "_publisher_language", "platform", "technology",
                   "population", "sample_size", "groups", "outcome",
                   "impact_factor", "impact_factor_value", "journal_impact_factor", "jif",
                   "impact_factor_provenance", "jif_provenance",

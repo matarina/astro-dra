@@ -3,9 +3,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import json
+import re
 
 from .jcr_adapter import passes_threshold
-from .source_identity import identity_provenance
+from .source_identity import canonical_url, identity_fields, identity_provenance
 from .task_plan import BIBLIOGRAPHIC_LANGUAGE_CODES
 from .structured_output import object_reply
 from .textutil import first_year, publication_date_bounds
@@ -62,6 +63,20 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
                 codes.add("")
             if (proof.get("status") != "confirmed" or proof.get("provider") not in {"pubmed", "europepmc"}):
                 codes = set()
+                article = source.get("_publisher_language") or {}
+                if (proof.get("status") != "conflict"
+                        and (doi := identity_fields(source).get("doi")) and doi == article.get("doi")
+                        and (url := canonical_url(source.get("link") or source.get("url")))
+                        and url == article.get("url") and source.get("title") == article.get("title")):
+                    tag = str(article.get("code") or "").strip().lower()
+                    if re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", tag):
+                        from babel.core import get_global
+
+                        aliases = get_global("language_aliases")
+                        primary = tag.split("-", 1)[0]
+                        declared = aliases.get(primary, primary)
+                        # A localized landing page can omit other published languages.
+                        codes = {code for code in languages if aliases.get(code, code) == declared}
             if not codes & languages:
                 if codes and all(len(code) == 3 and code.isascii() and code.isalpha()
                                  and code not in {"und", "mul", "zxx", "mis"} for code in codes):

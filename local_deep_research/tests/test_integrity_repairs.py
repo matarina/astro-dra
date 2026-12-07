@@ -471,6 +471,71 @@ def test_web_article_retains_publisher_metadata_on_both_routes(direct):
     assert identity_provenance(source)["status"] != "confirmed"
 
 
+@pytest.mark.parametrize(("variant", "expected"), [
+    ("exact", "confirmed"), ("missing_tag", "pending"), ("conflicting_tags", "pending"),
+    ("different_canonical", "pending"), ("different_doi", "pending"), ("redirected", "pending"),
+    ("empty_canonical", "pending"), ("wrong_language", "pending"), ("wrong_source_title", "pending"),
+    ("indexed_conflict", "excluded"),
+])
+def test_language_eligibility_uses_a_bound_publisher_declaration(variant, expected):
+    from research_verify.evidence_fetch import EvidenceFetcher, register_source
+    from research_verify.record_identity import make_record_provenance
+    from research_verify.synthesis_trace import source_snapshot
+    from research_verify.task_eligibility import assess_eligibility
+
+    title = "Observations des sols de montagne"
+    doi = "10.1234/soil-observations"
+    url = f"https://example.org/article/{doi}"
+    declared_doi = "10.1234/other" if variant == "different_doi" else doi
+    canonical = url + "-other" if variant == "different_canonical" else url
+    if variant == "empty_canonical":
+        canonical = ""
+    html = f"""<html lang="fr"><head>
+      <meta name="citation_title" content="{title}">
+      <meta name="citation_journal_title" content="Revue des sols">
+      <meta name="citation_publication_date" content="2025/11/20">
+      <meta name="citation_doi" content="{declared_doi}">
+      <link rel="canonical" href="{canonical}">
+      {{language_tags}}
+      </head><body><p>L'étude examine des échantillons de sols.</p></body></html>"""
+    tags = '' if variant == "missing_tag" else '<meta name="citation_language" content="fr-CA">'
+    if variant == "conflicting_tags":
+        tags += '<meta name="citation_language" content="en">'
+    elif variant == "wrong_language":
+        tags = '<meta name="citation_language" content="en">'
+
+    class Replay(EvidenceFetcher):
+        def permit(self, **options):
+            pass
+
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            self.final_url = url + "-other" if variant == "redirected" else url
+            return html.format(language_tags=tags).encode()
+
+    fetched, = Replay(get=True, allow_browser=False).web(title, url=url)
+    sources = [{"index": 1, "link": url, "doi": doi,
+                "title": "Different paper" if variant == "wrong_source_title" else title}]
+    source = register_source(sources, fetched)
+    if variant == "different_doi":
+        assert source is not sources[0] and "_publisher_language" not in source
+    else:
+        assert source is sources[0] and len(sources) == 1
+    if variant == "indexed_conflict":
+        source.update(pmid="100", language="eng", record_provenance=make_record_provenance(
+            "pubmed", {"uid": "100", "doi": doi, "title": title}))
+    if expected == "confirmed":
+        assert source["_publisher_language"] == {"url": url, "title": title, "doi": doi, "code": "fr-CA"}
+        assert source_snapshot(sources)[0]["_publisher_language"] == source["_publisher_language"]
+    ledger = assess_eligibility(None, {"publication_languages": {"codes": ["fre"]}}, [], sources,
+                                SimpleNamespace(record=lambda *args: None), {1})
+    assert ledger[1]["status"] == expected
+    assert ledger[1]["reasons"] == {
+        "confirmed": [], "pending": ["publication_language_unverified"],
+        "excluded": ["outside_requested_publication_languages"],
+    }[expected]
+
+
 def test_web_article_does_not_use_website_language_as_publication_language():
     from research_verify.evidence_fetch import EvidenceFetcher
 

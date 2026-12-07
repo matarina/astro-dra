@@ -178,6 +178,8 @@ class ArticleEvidenceClient:
                                   and requested_url and canonical_url(item.get("link")) == requested_url), None)
                 if candidate:
                     return {
+                        **({"_publisher_language": candidate["_publisher_language"]}
+                           if "_publisher_language" in candidate else {}),
                         "fetched_content": candidate["fetched_content"],
                         "content_type": "retrieved_web_document",
                         "evidence_type": "publisher_page_excerpt",
