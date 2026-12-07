@@ -50,6 +50,10 @@ def _worksheet_counts(sheet):
     cells = [line.split("\t") for line in lines]
     if any(row[0] != f"Row {i}" for i, row in enumerate(cells, 1)):
         return ""
+    # Publisher workbooks can put a single-cell title above a complete
+    # header row. The title remains in the passage, outside the row count.
+    if len(cells) >= 4 and len(cells[0]) == 2 and len(cells[1]) > 2 and all(cells[1][1:]):
+        cells = cells[1:]
     headers = cells[0][1:]
     rows = [row[1:] for row in cells[1:]]
     if not headers or len(headers) != len(set(headers)) or any(len(row) > len(headers) for row in rows):
@@ -63,7 +67,7 @@ def _worksheet_counts(sheet):
             fields[name] = counts
     if not fields:
         return ""
-    return (f"Computed from {title} ({len(rows)} data rows). Counts are worksheet rows by exact "
+    return (f"Computed from {title} ({len(rows)} rows below the header). Counts are worksheet rows by exact "
             "cell value, not distinct subjects or cross-tabulations. "
             + json.dumps(fields, ensure_ascii=False))
 

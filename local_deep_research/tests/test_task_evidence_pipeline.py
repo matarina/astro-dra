@@ -93,6 +93,20 @@ def test_worksheet_preserves_only_explicit_vertical_group_labels():
     assert sparse_range == "Worksheet: Sparse\nRow 1\tMeasurements\nRow 2\tA\tControl\nRow 4\tB\tControl"
 
 
+def test_worksheet_row_counts_exclude_a_title_above_the_headers():
+    from research_verify.supplement_tables import _worksheet_counts
+
+    sheet = ("Worksheet: Screening\n"
+             "Row 1\tSupplementary Table 1. Screening record\n"
+             "Row 2\tSpecimen\tRetained\n"
+             "Row 3\tA\tTrue\nRow 4\tB\tFalse\nRow 5\tC\tTrue")
+    counts = _worksheet_counts(sheet)
+    assert "(3 rows below the header)" in counts
+    assert '"Retained": {"True": 2, "False": 1}' in counts
+    assert not _worksheet_counts(sheet.replace("Row 4", "Row 6"))
+    assert not _worksheet_counts(sheet.replace("Specimen\tRetained", "Specimen\t\tRetained"))
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 
