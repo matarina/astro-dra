@@ -113,6 +113,25 @@ def test_pubmed_withholds_results_only_when_a_required_topic_was_lost(query, exe
     assert ("withheld" in engine.pubmed_query_feedback) == rejected
 
 
+def test_pubmed_summary_rate_limit_retries_only_the_summary(monkeypatch):
+    monkeypatch.setattr(retrieval, "pace", lambda *a, **kw: None)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return SimpleNamespace(status_code=429, headers={}, close=lambda: None)
+        data = {"result": {"1": {"uid": "1", "title": "Soil trials"}}}
+        return SimpleNamespace(status_code=200, json=lambda: data, raise_for_status=lambda: None)
+
+    cls = engine_class("search_engine_pubmed.py", "PubMedSearchEngine", safe_get=get,
+                       service_get=lambda *a, **kw: retrieval.service_get(*a, **kw, sleep=lambda _: None))
+    engine = cls()
+    summaries = engine._get_article_summaries(["1"])
+    assert [r["title"] for r in summaries] == ["Soil trials"]
+    assert calls == [engine.summary_url, engine.summary_url]
+
+
 def test_pubmed_preserves_explicit_scope_even_with_zero_results():
     cls = engine_class("search_engine_pubmed.py", "PubMedSearchEngine")
     model = SimpleNamespace(invoke=lambda prompt: pytest.fail("Structured query must not be rewritten"))

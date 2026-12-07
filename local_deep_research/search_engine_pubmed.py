@@ -9,7 +9,6 @@ from langchain_core.language_models import BaseLLM
 from ...constants import SNIPPET_LENGTH_LONG
 from ...security.safe_requests import safe_get
 from ...security.secure_logging import logger
-from ..rate_limiting import RateLimitError
 from ..search_engine_base import BaseSearchEngine, Exposure, Sensitivity
 from research_verify.retrieval import database_search, service_get, xml_text
 from research_verify.source_relations import pubmed_relations
@@ -245,6 +244,11 @@ Topic:
         """
         return self._search_pubmed(query), "requested_scope"
 
+    def _request(self, url, params):
+        self._last_wait_time = self.rate_tracker.apply_rate_limit(self.engine_type)
+        return service_get(url, service="ncbi_eutils", interval=0.11 if self.api_key else 0.35,
+                           get=safe_get, params=params, **_search_proxy_kwargs())
+
     def _search_pubmed(self, query: str) -> List[str]:
         """
         Search PubMed and return a list of article IDs.
@@ -287,10 +291,7 @@ Topic:
             with database_search("pubmed", self.search_url, params) as (cached, confirm_zero):
                 if cached:
                     return []
-                self._last_wait_time = self.rate_tracker.apply_rate_limit(self.engine_type)
-                response = service_get(self.search_url, service="ncbi_eutils",
-                                       interval=0.11 if self.api_key else 0.35, get=safe_get,
-                                       params=params, **_search_proxy_kwargs())
+                response = self._request(self.search_url, params)
                 data = response.json()
                 result = data["esearchresult"]
                 self.pubmed_query_feedback, withhold = _pubmed_interpretation(query, result)
@@ -349,17 +350,9 @@ Topic:
             if self.api_key:
                 params["api_key"] = self.api_key
 
-            self._last_wait_time = self.rate_tracker.apply_rate_limit(
-                self.engine_type
-            )
-            logger.debug(
-                f"Applied rate limit wait: {self._last_wait_time:.2f}s"
-            )
-
             # Execute request
             logger.debug(f"Requesting summaries from: {self.summary_url}")
-            response = safe_get(self.summary_url, params=params, **_search_proxy_kwargs())
-            response.raise_for_status()
+            response = self._request(self.summary_url, params)
             logger.debug(f"Summary API response status: {response.status_code}")
 
             # Parse response
@@ -432,23 +425,7 @@ Topic:
                 f"Error getting article summaries for {len(id_list)} articles ({type(e).__name__}): {safe_msg}"
             )
 
-            # Check for rate limiting patterns
-            if (
-                "429" in error_msg
-                or "too many requests" in error_msg.lower()
-                or "rate limit" in error_msg.lower()
-                or "service unavailable" in error_msg.lower()
-                or "503" in error_msg
-                or "403" in error_msg
-            ):
-                # `from None` suppresses the implicit __context__ chain:
-                # the original exception still carries the raw message, so
-                # a full traceback render (chain=True) would re-leak the
-                # secret that safe_msg just scrubbed.
-                raise RateLimitError(
-                    f"PubMed rate limit hit: {safe_msg}"
-                ) from None
-
+            # The transport has already retried this request within the search deadline.
             return []
 
     def _fetch_article_xml(self, id_list: List[str]):
@@ -461,9 +438,7 @@ Topic:
         params = {"db": "pubmed", "id": ",".join(ids), "retmode": "xml"}
         if self.api_key:
             params["api_key"] = self.api_key
-        self._last_wait_time = self.rate_tracker.apply_rate_limit(self.engine_type)
-        response = safe_get(self.fetch_url, params=params, **_search_proxy_kwargs())
-        response.raise_for_status()
+        response = self._request(self.fetch_url, params)
         root = ET.fromstring(response.text)
         self._article_xml_cache = (ids, root)
         return root
@@ -804,13 +779,8 @@ Topic:
             if self.api_key:
                 params["api_key"] = self.api_key
 
-            self._last_wait_time = self.rate_tracker.apply_rate_limit(
-                self.engine_type
-            )
-
             # Execute request
-            response = safe_get(self.link_url, params=params, **_search_proxy_kwargs())
-            response.raise_for_status()
+            response = self._request(self.link_url, params)
 
             # Parse response
             data = response.json()
@@ -865,13 +835,8 @@ Topic:
             if self.api_key:
                 params["api_key"] = self.api_key
 
-            self._last_wait_time = self.rate_tracker.apply_rate_limit(
-                self.engine_type
-            )
-
             # Execute request
-            response = safe_get(self.fetch_url, params=params, **_search_proxy_kwargs())
-            response.raise_for_status()
+            response = self._request(self.fetch_url, params)
 
             from research_verify.pmc_identity import article_text
             return article_text(response.text, {"pmcid": pmcid, "doi": doi},

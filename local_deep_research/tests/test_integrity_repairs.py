@@ -367,7 +367,8 @@ def adapter_methods(*names, response=None):
     nodes.extend(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_search_proxy_kwargs")
     ns = dict(os=os, List=List, Dict=Dict, Tuple=Tuple, ET=ET, re=re, xml_text=xml_text,
               logger=SimpleNamespace(**{k: lambda *a, **kw: None for k in ("debug", "info", "warning")}),
-              safe_get=lambda *a, **kw: response)
+              safe_get=lambda *a, **kw: response,
+              service_get=lambda *a, **kw: response)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "pubmed_overlay", "exec"), ns)
     return ns
 
@@ -394,10 +395,11 @@ def test_primary_abstract_preserves_sections_nested_text_and_translation_boundar
     <OtherAbstract><AbstractText>Only a translation.</AbstractText></OtherAbstract>
     </MedlineCitation></PubmedArticle></PubmedArticleSet>"""
     response = SimpleNamespace(text=xml, status_code=200, raise_for_status=lambda: None)
-    methods = adapter_methods("_get_article_abstracts", "_fetch_article_xml", response=response)
+    methods = adapter_methods("_get_article_abstracts", "_fetch_article_xml", "_request", response=response)
     obj = SimpleNamespace(api_key=None, rate_tracker=SimpleNamespace(apply_rate_limit=lambda *a: 0),
                           engine_type="pubmed", fetch_url="frozen-xml", _scrub_error=str)
     obj._fetch_article_xml = lambda ids: methods["_fetch_article_xml"](obj, ids)
+    obj._request = lambda url, params: methods["_request"](obj, url, params)
     result = methods["_get_article_abstracts"](obj, ["123", "456"])
     assert result == {"123": "METHODS: CD [superscript:4] cells < 5.\n\nRESULTS: No improvement in either group."}
 
