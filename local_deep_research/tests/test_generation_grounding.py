@@ -253,3 +253,47 @@ def test_generation_ids_then_display_ids_keep_same_sentence_to_work_mapping():
                          "Again B [[1]](https://example.com/b).")
     assert [(s.index, s.original_indices, s.paper_id) for s in p.sources] == [
         (1, [4], "doi:10.1234/b"), (2, [17], "doi:10.1234/a")]
+
+
+@pytest.mark.parametrize("kind,corrected", [
+    ("same_record", True),
+    ("different_pmid", False),
+    ("unverified_record", False),
+    ("multiple_dois", False),
+    ("uncited", False),
+    ("complex_doi", False),
+    ("already_correct", False),
+])
+def test_report_doi_uses_authoritative_record_for_explicit_cited_pmid(monkeypatch, kind, corrected):
+    from research_verify import evidence_flow, task_evidence
+    from research_verify.record_identity import make_record_provenance
+
+    def review(handler, question, report, documents, *args, **kwargs):
+        checked.append(report)
+        return report, documents, [], [], set()
+
+    monkeypatch.setattr(evidence_flow, "resolve_source_identities", lambda *args, **kwargs: None)
+    monkeypatch.setattr(evidence_flow, "resolve_versions", lambda *args, **kwargs: None)
+    monkeypatch.setattr(evidence_flow, "review_answer", review)
+    monkeypatch.setattr(task_evidence, "task_coverage", lambda *args, **kwargs: {})
+    recorded = "10.1000/verified"
+    printed = recorded if kind == "already_correct" else "10.1000/elsewhere"
+    pmid = "43" if kind == "different_pmid" else "42"
+    detail = " together with 10.1000/second" if kind == "multiple_dois" else ""
+    if kind == "complex_doi":
+        detail = "(supplement)"
+    citation = "" if kind == "uncited" else " [3]"
+    answer = f"- Listed paper{citation}。PMID {pmid}；DOI {printed}{detail}。"
+    source = {"index": 3, "title": "Listed paper", "pmid": "42", "doi": recorded,
+              "link": "https://pubmed.ncbi.nlm.nih.gov/42/", "abstract": "The paper reports a survey."}
+    if kind != "unverified_record":
+        source["record_provenance"] = make_record_provenance(
+            "pubmed", {"uid": "42", "doi": recorded, "title": source["title"]})
+    checked = []
+    model = SimpleNamespace(invoke=lambda prompt: SimpleNamespace(content=answer))
+    writer = handler(model)
+    writer.settings_snapshot = {"general.enable_fact_checking": True}
+    outcome = writer.analyze_followup("List the paper's identifier.", [source], "", 0)
+    expected = answer.replace(printed, recorded) if corrected else answer
+    assert outcome["content"] == expected
+    assert checked == [expected]
