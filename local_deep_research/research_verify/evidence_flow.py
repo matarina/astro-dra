@@ -1964,13 +1964,17 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                          "from evidence for the same paper before counting it as a match. Include only "
                          "conditions required by the user in this decision.")
                 label = "Candidate IDs after metadata comparison"
+            if metric_order:
+                label += " in requested journal impact factor order"
+                order_instruction = "Preserve the supplied journal impact factor order."
+            else:
+                order_instruction = "Follow any presentation order specified in the original request."
             eligibility_instruction = (
-                f"\n{scope}\n{label} in requested order, if specified: {confirmed}. Pending IDs: {pending}. "
+                f"\n{scope}\n{label}: {confirmed}. Pending IDs: {pending}. "
                 "Before counting or citing a paper as a match, compare its original evidence with the full user question. "
                 "Establish topic, population, study design and outcomes wherever the intended claim depends on them. "
                 "A list based on dates, language or journal metadata alone establishes only those attributes. "
-                "Preserve the supplied order "
-                "unless the user requested another order. Follow the user's "
+                f"{order_instruction} Follow the user's "
                 "delivery requirements and report any shortfall using the confirmed evidence. "
                 "Label unresolved fields as unverified for their own paper.\n"
             )

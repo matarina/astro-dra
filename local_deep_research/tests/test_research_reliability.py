@@ -248,7 +248,10 @@ def test_journal_tool_is_opt_in_and_writer_reuses_receipts(
     if eligible is None:
         assert "Confirmed eligible paper IDs" not in model.prompts[0]
     else:
-        assert f"requested order, if specified: {eligible}. Pending IDs: [4]" in model.prompts[0]
+        label = "Candidate IDs after metadata comparison"
+        if parameters.get("order"):
+            label += " in requested journal impact factor order"
+        assert f"{label}: {eligible}. Pending IDs: [4]" in model.prompts[0]
     if "year" in parameters:
         assert "jcr_mcp metric year: 2024" in model.prompts[0]
         assert "metric_year_unavailable" in model.prompts[0]
@@ -363,9 +366,15 @@ def test_if_selection_keeps_candidate_order_across_writer_batches(
     writer.journal_selection = collector.journal_selection
     scoped = list(sources_with_journal_receipts(sources, collector.journal_checks, collector.journal_selection))
     writer.analyze_followup("List qualifying papers", scoped, "Draft [1] [3] [2].", 0)
-    assert "if specified: [1]." in model.prompts[0]
-    assert f"if specified: {expected}. Pending IDs: []" in model.prompts[1]
-    assert "Preserve the supplied order unless the user requested another order." in model.prompts[1]
+    label = "Candidate IDs after metadata comparison"
+    if metric_order:
+        label += " in requested journal impact factor order"
+        assert "Preserve the supplied journal impact factor order." in model.prompts[1]
+    else:
+        assert "requested journal impact factor order" not in model.prompts[1]
+        assert "Follow any presentation order specified in the original request." in model.prompts[1]
+    assert f"{label}: [1]." in model.prompts[0]
+    assert f"{label}: {expected}. Pending IDs: []" in model.prompts[1]
 
 
 @pytest.mark.parametrize(("request_text", "check_design", "limit_requested"), [
@@ -413,6 +422,6 @@ def test_delivery_count_does_not_control_eligibility(
         assert "交付 5 篇论文" in model.prompts[-1]
     if check_design:
         assert "Check explicit inclusion criteria" in model.prompts[0]
-        assert "eligible paper IDs in requested order, if specified: [1, 2, 3, 4, 5, 6]" in model.prompts[-1]
+        assert "eligible paper IDs: [1, 2, 3, 4, 5, 6]" in model.prompts[-1]
     else:
         assert "Confirmed eligible paper IDs" not in model.prompts[-1]
