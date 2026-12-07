@@ -990,6 +990,7 @@ class EvidenceFetcher:
         value = self.settings.get('search.engine.web.searxng.default_params.instance_url')
         if isinstance(value,dict):value = value.get('value')
         endpoint = value or os.environ.get('SEARXNG_URL', 'http://searxng:8080')
+        has_search_terms = bool(query.strip())
         if domain:
             host = urlsplit('https://' + domain).hostname
             if not host or host != domain or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-' for c in domain):
@@ -997,6 +998,7 @@ class EvidenceFetcher:
             query = 'site:' + domain + ' ' + query
         from bs4 import BeautifulSoup, SoupStrainer
 
+        from .article_routes import page_kind
         from .headed_article import observed_access_barrier
         from .source_identity import canonical_url, url_identifiers
 
@@ -1014,6 +1016,8 @@ class EvidenceFetcher:
                     continue
                 results = [{'link': requested_url}]
             else:
+                if requested_url and not has_search_terms:
+                    break
                 search_url = str(endpoint).rstrip('/') + '/search'
                 params = {'q':query,'format':'json','categories':'general','count':2}
                 try:
@@ -1108,14 +1112,18 @@ class EvidenceFetcher:
                             metadata['pubdate'] = value.replace('/', '-')
                         if value := metadata.get('abstract'):
                             metadata['abstract'] = value.removeprefix('null ').strip()
-                        if not title and head.title:
-                            title = head.title.get_text(' ', strip=True)
+                        document_title = head.title.get_text(" ", strip=True) if head.title else ''
+                        if text == document_title and page_kind(html) == 'dynamic_page':
+                            text = ''
+                        if not title:
+                            title = document_title
                     if text or metadata.get('abstract'):
                         authority = ('Requested primary-document candidate; origin and text supplied for verification.'
                                      if direct else
                                      'Candidate primary documentation; verify the visible publisher and content, not the search rank.')
                         record = {**item, **metadata, 'fetched_content': text[:100_000],
-                                  'content_type': 'retrieved_web_document', 'authority_status': authority}
+                                  'content_type': 'retrieved_web_document' if text else 'abstract',
+                                  'authority_status': authority}
                         if direct or title_from_article:
                             record['title'] = title or link
                         output.append(record)

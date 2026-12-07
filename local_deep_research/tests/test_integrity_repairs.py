@@ -621,6 +621,80 @@ def test_language_eligibility_uses_a_bound_publisher_declaration(variant, expect
     }[expected]
 
 
+@pytest.mark.parametrize("with_abstract", [False, True])
+def test_web_loading_shell_keeps_only_authored_evidence(with_abstract):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    doi = "10.1234/field-survey"
+    url = f"https://doi.org/{doi}"
+    metadata = (
+        '<meta name="citation_title" content="Field survey">'
+        '<meta name="citation_abstract" content="Water levels were measured.">'
+        if with_abstract else ""
+    )
+    page = (
+        f"<html><head><title>loading</title>{metadata}<script src='/app.js'></script></head>"
+        "<body><div id='app'></div></body></html>"
+    )
+    lookups = []
+
+    class Replay(EvidenceFetcher):
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            return page.encode()
+
+        def record(self, identifiers):
+            lookups.append(identifiers)
+            return {
+                "source": "MED", "id": "123", "doi": doi,
+                "title": "Field survey", "abstractText": "Water levels were measured.",
+            }
+
+    source, = Replay(get=True, allow_browser=False).web("water levels", url=url)
+    assert source["title"] == "Field survey"
+    assert source["abstract"] == "Water levels were measured."
+    assert source["content_type"] == "abstract"
+    assert not source.get("fetched_content")
+    assert lookups == ([] if with_abstract else [{"doi": doi}])
+
+
+@pytest.mark.parametrize("domain", ["", "publisher.example"])
+def test_web_loading_shell_with_no_index_match_does_not_run_a_blank_search(domain):
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    url = f"https://{domain or 'doi.org'}/10.1234/field-survey"
+
+    class Replay(EvidenceFetcher):
+        def read_bytes(self, requested_url, **options):
+            assert requested_url == url
+            return b"<title>loading</title><div id='app'></div><script src='/app.js'></script>"
+
+        def record(self, identifiers):
+            return None
+
+        def _lookup_pubmed_record(self, reference):
+            return None
+
+        def read(self, endpoint, **options):
+            pytest.fail("A URL-only request has no query for the web search.")
+
+    assert Replay(get=True, allow_browser=False).web("", domain=domain, url=url) == []
+
+
+def test_web_article_keeps_static_article_body_with_javascript_notice():
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    class Replay(EvidenceFetcher):
+        def read_bytes(self, requested_url, **options):
+            return b"""<html><head><title>Field survey</title><script src='/site.js'></script></head>
+            <body><div>Please enable JavaScript for full site functionality.</div>
+            <article><p>Water levels were measured at 12 sites.</p></article></body></html>"""
+
+    source, = Replay(get=True, allow_browser=False).web("", url="https://publisher.example/field-survey")
+    assert source["content_type"] == "retrieved_web_document"
+    assert "Water levels were measured at 12 sites." in source["fetched_content"]
+
+
 def test_web_article_does_not_use_website_language_as_publication_language():
     from research_verify.evidence_fetch import EvidenceFetcher
 
