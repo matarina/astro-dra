@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from .claims import extract_legacy_report_claims
-from .report_syntax import citation_spans, layout, NUMERIC_LABEL
+from .report_syntax import citation_spans, layout, NUMERIC_LABEL, NUMERIC_LABEL_WITH_FULLWIDTH
 
 # Raw, linked, double-bracketed and Chinese numeric citations share one parser.
 CITATION_RE = re.compile(
@@ -18,10 +18,11 @@ _REFERENCES = re.compile(
 )
 
 
-def cited_indices(body: str, *, expand_ranges=True, expand_mixed=True, wrapped_url_citations="enclosing") -> list[int]:
+def cited_indices(body: str, *, expand_ranges=True, expand_mixed=True, wrapped_url_citations="enclosing",
+                  fullwidth_brackets=True) -> list[int]:
     """First appearance in prose; bibliography labels and code are not citations."""
     spans = citation_spans(body, expand_ranges=expand_ranges, expand_mixed=expand_mixed,
-                           wrapped_url_citations=wrapped_url_citations)
+                           wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets)
     return list(dict.fromkeys(index for citation in spans for index in citation.indices))
 
 
@@ -115,11 +116,12 @@ def render_report(body: str, sources) -> str:
     return body
 
 
-def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixed=True, wrapped_url_citations="enclosing") -> str:
+def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixed=True,
+                          wrapped_url_citations="enclosing", fullwidth_brackets=True) -> str:
     """2.2 citation formatting preserves code, destinations and original prose."""
     mapped = {old: source for source in sources for old in source.original_indices}
     spans = citation_spans(body, expand_ranges=expand_ranges, expand_mixed=expand_mixed,
-                           wrapped_url_citations=wrapped_url_citations)
+                           wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets)
     for citation in reversed(spans):
         if not any(i in mapped for i in citation.indices):
             continue  # Retain the literal unresolved label/link; never guess.
@@ -136,16 +138,17 @@ def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixe
         section = sections[-1]
         existing = body[section.heading_end:section.end]
         present = set()
+        numeric_label = NUMERIC_LABEL_WITH_FULLWIDTH if fullwidth_brackets else NUMERIC_LABEL
         def relabel(match):
-            label = NUMERIC_LABEL.fullmatch(match[2])
-            originals = [int(i.strip()) for i in next(g for g in label.groups() if g is not None).split(",")]
+            label = numeric_label.fullmatch(match[2])
+            originals = [int(i.strip()) for i in re.split("[,，]", next(g for g in label.groups() if g is not None))]
             if not all(old in mapped for old in originals):return match[0]
             indices = list(dict.fromkeys(mapped[old].index for old in originals))
             present.update(indices)
             return match[1]+"["+", ".join(map(str,indices))+"]"
         # Preserve supplied bibliography text/unknown entries; only explicit
         # entry labels are renumbered. Do not delete facts to rebuild a table.
-        existing = re.sub(r"(?m)^([ \t]*)("+NUMERIC_LABEL.pattern+r")", relabel, existing)
+        existing = re.sub(r"(?m)^([ \t]*)(" + numeric_label.pattern + r")", relabel, existing)
         additional = format_sources([s for s in sources if s.index not in present])
         replacement = existing
         if additional:replacement += "\n\n"+additional

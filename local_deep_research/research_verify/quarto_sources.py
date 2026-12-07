@@ -90,7 +90,8 @@ def document(content, title, bib_content):
     body = content
     # Export exactly the labels present in the published Markdown. New reports
     # already expanded ranges; older reports only guaranteed their endpoints.
-    for citation in reversed(citation_spans(content, expand_ranges=False)):
+    # Raw fullwidth labels in stored reports may still use pre-publication numbers.
+    for citation in reversed(citation_spans(content, expand_ranges=False, fullwidth_brackets=False)):
         if not all(i in entries for i in citation.indices):
             continue
         refs = "; ".join("@ref" + str(i) for i in dict.fromkeys(citation.indices))

@@ -11,6 +11,10 @@ from markdown_it import MarkdownIt
 
 BIBLIOGRAPHY_LABELS = {"sources", "references", "bibliography", "citations", "参考文献", "文献列表", "引用文献"}
 NUMERIC_LABEL = re.compile(r"(?<!\[)(?:\[\[([0-9]+(?:\s*,\s*[0-9]+)*)\]\]|\[([0-9]+(?:\s*,\s*[0-9]+)*)\]|【([0-9]+(?:\s*,\s*[0-9]+)*)】)(?!\])")
+_FULLWIDTH_NUMBER = r"[0-9０-９]+"
+NUMERIC_LABEL_WITH_FULLWIDTH = re.compile(
+    rf"{NUMERIC_LABEL.pattern}|(?<!［)［({_FULLWIDTH_NUMBER}(?:[ \t]*[,，][ \t]*{_FULLWIDTH_NUMBER})*)］(?!］)"
+)
 _URL = re.compile(r"https?://[^\s<>]+", re.I)
 
 
@@ -81,16 +85,20 @@ def _plain_label(line):
 
 
 _BIBLIOGRAPHY_ENTRY = re.compile(r"(?:[-*] +)?" + NUMERIC_LABEL.pattern + r"[ \t]+\S")
+_FULLWIDTH_BIBLIOGRAPHY_ENTRY = re.compile(
+    r"(?:[-*] +)?(?:" + NUMERIC_LABEL_WITH_FULLWIDTH.pattern + r")[ \t]+\S"
+)
 _BIBLIOGRAPHY_FIELD = re.compile(r"(?:URL|DOI|PMID|Status|Identity):\s+\S")
 
 
-def _bibliography(report, start, heading_end, limit):
+def _bibliography(report, start, heading_end, limit, *, fullwidth_brackets):
     """Recognize a conventional heading followed by serialized entries."""
+    entry = _FULLWIDTH_BIBLIOGRAPHY_ENTRY if fullwidth_brackets else _BIBLIOGRAPHY_ENTRY
     end = heading_end
     has_entry = False
     for line in report[heading_end:limit].splitlines(keepends=True):
         value = line.strip()
-        if _BIBLIOGRAPHY_ENTRY.match(value):
+        if entry.match(value):
             has_entry = True
         elif value and value != "**Sources with unconfirmed identity**":
             if not has_entry or not _BIBLIOGRAPHY_FIELD.match(value):
@@ -100,7 +108,7 @@ def _bibliography(report, start, heading_end, limit):
         return Bibliography(start, heading_end, end)
 
 
-def layout(report, *, include_env=False, require_entries=False):
+def layout(report, *, include_env=False, require_entries=False, fullwidth_brackets=True):
     """Return leaf-block spans and conventional bibliography sections."""
     md = _parser()
     env = {}
@@ -137,7 +145,7 @@ def layout(report, *, include_env=False, require_entries=False):
                 skipped = None
             if root and skipped is None and _label(tokens[i+1]) in BIBLIOGRAPHY_LABELS:
                 if require_entries:
-                    if section := _bibliography(report, start, end, next_heading):
+                    if section := _bibliography(report, start, end, next_heading, fullwidth_brackets=fullwidth_brackets):
                         sections.append(section)
                         continue
                 else:
@@ -162,7 +170,7 @@ def layout(report, *, include_env=False, require_entries=False):
             if skipped is None and token.type == "inline" and token.level <= 1 and _plain_label(lines[token.map[0]]):
                 heading_end = offsets[token.map[0]+1]
                 if require_entries:
-                    if section := _bibliography(report, start, heading_end, next_heading):
+                    if section := _bibliography(report, start, heading_end, next_heading, fullwidth_brackets=fullwidth_brackets):
                         sections.append(section)
                 else:
                     skipped = (None, start, heading_end)
@@ -221,6 +229,7 @@ def inline_coordinates(text, env=None, *, wrapped_url_citations="enclosing"):
 
 
 _EXTENDED_NUMERIC_LABEL = re.compile(NUMERIC_LABEL.pattern.replace(r"\s*,\s*", r"\s*[,，]\s*"))
+_EXTENDED_LABEL_WITH_FULLWIDTH = re.compile(NUMERIC_LABEL_WITH_FULLWIDTH.pattern.replace(r"\s*,\s*", r"\s*[,，]\s*"))
 
 _RANGE_SEPARATOR = r"[ \t]*[-–—][ \t]*"
 _LIST_ITEM = rf"[0-9]+(?:{_RANGE_SEPARATOR}[0-9]+)?"
@@ -229,20 +238,27 @@ _MIXED_LABEL = re.compile(
     rf"|\[({_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_LIST_ITEM})+)\]"
     rf"|【({_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_LIST_ITEM})+)】)(?!\])"
 )
+_FULLWIDTH_LIST_ITEM = rf"{_FULLWIDTH_NUMBER}(?:{_RANGE_SEPARATOR}{_FULLWIDTH_NUMBER})?"
+_MIXED_LABEL_WITH_FULLWIDTH = re.compile(
+    rf"{_MIXED_LABEL.pattern}|(?<!［)［({_FULLWIDTH_LIST_ITEM}(?:[ \t]*[,，][ \t]*{_FULLWIDTH_LIST_ITEM})+)］(?!］)"
+)
 
 
 def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_mixed=True,
-                 wrapped_url_citations="enclosing"):
+                 wrapped_url_citations="enclosing", fullwidth_brackets=True):
     record = inline_coordinates(text, env, wrapped_url_citations=wrapped_url_citations)
     result = list(record["linked"])
     labels = _EXTENDED_NUMERIC_LABEL if extended else NUMERIC_LABEL
+    if fullwidth_brackets:
+        labels = _EXTENDED_LABEL_WITH_FULLWIDTH if extended else NUMERIC_LABEL_WITH_FULLWIDTH
     for match in labels.finditer(text):
         if any(start < match.end() and match.start() < end for start, end in record["protected"]):
             continue
         result.append(Citation(match.start(), match.end(), _indices(match)))
     if expand_ranges and expand_mixed:
         occupied = record["protected"] + [(item.start, item.end) for item in result]
-        for match in _MIXED_LABEL.finditer(text):
+        mixed = _MIXED_LABEL_WITH_FULLWIDTH if fullwidth_brackets else _MIXED_LABEL
+        for match in mixed.finditer(text):
             if any(start < match.end() and match.start() < end for start, end in occupied):
                 continue
             label = next(group for group in match.groups() if group is not None)
@@ -282,11 +298,12 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_m
 
 
 def citation_spans(report, *, require_entries=False, expand_ranges=True, expand_mixed=True,
-                   wrapped_url_citations="enclosing"):
-    blocks, _, env = layout(report, include_env=True, require_entries=require_entries)
+                   wrapped_url_citations="enclosing", fullwidth_brackets=True):
+    blocks, _, env = layout(report, include_env=True, require_entries=require_entries,
+                            fullwidth_brackets=fullwidth_brackets)
     return [Citation(block.start+c.start, block.start+c.end, c.indices)
             for block in blocks for c in citations_in(
                 report[block.start:block.end], env, extended=require_entries,
                 expand_ranges=expand_ranges, expand_mixed=expand_mixed,
-                wrapped_url_citations=wrapped_url_citations,
+                wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets,
             )]

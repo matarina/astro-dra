@@ -468,3 +468,9 @@ writer 收到长度终止时最多续写两次，续写必须复现前段末尾�
 在审读前校对同一段内相邻标注的 PMID 和 DOI。只有唯一引文、明确 PMID、同篇权威记录及实际写作元数据一致时，才替换错写的 DOI 字段并保存回执。固定真实首稿经安装版合成与出版重放，仅替换一个标识符，正文其它字符及 11 条引文的映射一致。独立伦敦报告的正确标识和多 DOI 反例逐字保持，使用两篇真实论文标识构造的错配也仅换回正确的 DOI。肝癌免疫报告逐字一致。回放使用原模型已生成的稿件，未增加模型调用。五套回归基线 167 通过、候选 174 通过，12 条已有失败 ID 一致。 [05 原样发布回放](/data1/maxw/astro-dra-artifacts/local-bibliographic-identifiers-BilhjB/baseline/05-original/report.md) · [05 候选发布回放](/data1/maxw/astro-dra-artifacts/local-bibliographic-identifiers-BilhjB/candidate-final/05-original/report.md) · [异题校验](/data1/maxw/astro-dra-artifacts/local-bibliographic-identifiers-BilhjB/candidate-final-wrong-case/independent-london-wrong-pair/receipt.json) · [安装回归](/data1/maxw/astro-dra-artifacts/local-bibliographic-identifiers-BilhjB/pytest-final.log)
 
 05 的解剖误译试验仍未通过。复制原词的审读依旧以概述性类别支持特定部位。要求逐一核对时，原题回放改为待核的原因是另一项平台字段，改写仍误判为支持。局部改稿候选在原题与改写都未通过事实修订流程，异题树冠量的正确修订两臂均保留。三个候选均留在隔离实验。另以本轮执行的查询复核，Jalkanen 不匹配 PubMed 首式，匹配 Europe PMC 第二式但未进入实际前 8 条或复查前 30 条。另一篇已下载综述的参考文献列有正式 DOI 和 PMID，未转为独立登记原刊。 [审读比较](/data1/maxw/astro-dra-artifacts/review-literal-claims-XBxUi1/audit.json) · [现场查询复查](/data1/maxw/astro-dra-artifacts/review-literal-claims-XBxUi1/query-audit.json)
+
+### 2026-12-07 · 发布时绑定全角引文的原始编号
+
+05 的归档首稿含 14 个全角引用。旧发布器按首见顺序重排普通引文，却保留全角的原编号。Park 论文已成为发布书目 [2]，正文的旧 `［7］` 留在原位并与另一篇论文的发布书目撞号。共享引文解析器现识别全角方括号、数字和列表，按编号映射到原始论文。代码块和链接目的地址仍由现有的 Markdown 保护规则处理。新发布记录使用 2.9，已保存的 2.8 仍由旧规则回读和校验。
+
+用安装版重放同一原题首稿和原始来源，14 处引用均绑定到原写作登记的 URL，12 处显示号更新。原始稿件和书目总数保持。独立湿地中文报告的两处全角引文恢复到正确论文。05 改写和独立低温试验报告的输出逐字一致。安装回归 86 项通过，另 37 个已存在的失败用例与基线相同。此修复在发布和普通快速报告编号入口运行，无新增模型调用。 [四份实际稿件及来源映射对照](/data1/maxw/astro-dra-artifacts/verified-fullwidth-main-wv2d18/verified.json) · [含已恢复链接的 05 报告](/data1/maxw/astro-dra-artifacts/verified-fullwidth-main-wv2d18/candidate/original-05/published.md)

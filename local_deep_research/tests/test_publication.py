@@ -134,6 +134,29 @@ def test_mixed_reference_lists_preserve_literals_and_legacy_reports(group):
     assert validate_publication(old.content, old.metadata()) == old
 
 
+def test_fullwidth_citations_retain_original_targets_after_numbering():
+    from research_verify.evidence_flow import review_units
+    from research_verify.publication import _publish_report
+
+    body = "首篇 [9]。原文［７，９］。未知［４２］。 `［７］`"
+    sources = [dict(source(i), doi="", link=f"https://example.org/articles/{i}") for i in (7, 9)]
+    result = publish_report(body, sources)
+
+    assert [(s.index, s.original_indices, s.url) for s in result.sources] == [
+        (1, [9], "https://example.org/articles/9"),
+        (2, [7], "https://example.org/articles/7"),
+    ]
+    assert "原文[[2]](https://example.org/articles/7), [[1]](https://example.org/articles/9)。" in result.content
+    assert "未知［４２］。 `［７］`" in result.content
+    assert review_units(body)[0].citations == [7, 9, 42]
+    assert result.report_body == body
+    assert validate_publication(result.content, result.metadata()) == result
+
+    previous = _publish_report(body, sources, _schema_version="2.8")
+    assert "原文［７，９］" in previous.content and len(previous.sources) == 1
+    assert validate_publication(previous.content, previous.metadata()) == previous
+
+
 @pytest.mark.parametrize("verdict", ["supported", "partial", "unsupported", "unverifiable"])
 def test_every_advisory_verdict_preserves_all_report_content(verdict):
     model = Judge(verdict)
