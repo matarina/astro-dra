@@ -7,7 +7,7 @@ import pytest
 from research_verify.evidence_flow import parse_review
 from research_verify.evidence_fetch import EvidenceFetcher
 from research_verify.generation import format_source_documents
-from research_verify.semantic_evidence import semantic_passages
+from research_verify.semantic_evidence import located_focus_sentences, semantic_passages
 from research_verify.task_evidence import plan_evidence_gaps, task_coverage
 from research_verify.task_eligibility import (
     assess_eligibility, carry_eligibility_quotes, eligibility_lists, missing_supporting_quotes,
@@ -40,6 +40,22 @@ def test_semantic_passages_keep_original_locations_for_writer_and_review():
     for rendered in (writer, reviewer):
         assert specific in rendered and secondary in rendered
         assert rendered.views[1]["evidence_passages"] == records
+
+
+def test_focused_reader_keeps_original_notation_when_copying_a_rendered_sentence():
+    original = "The measured T [subscript:a] was lower by 0.8 °C under the canopy."
+    copied = "The measured T a was lower by 0.8 °C under the canopy."
+    body = f"Study results\n\n{original}\n\nFurther measurements followed."
+    window = {"start": 0, "end": len(body)}
+    selected, = located_focus_sentences(body, copied, "temperature", [window])
+    assert body[selected["start"]:selected["end"]] == selected["text"] == original
+    assert selected["sha256"] == hashlib.sha256(original.encode()).hexdigest()
+    assert not located_focus_sentences(body, copied.replace("0.8", "0.9"), "temperature", [window])
+    assert not located_focus_sentences(body, copied, "temperature", [dict(window, end=15)])
+
+    # Identical plain rendering can be an exponent or an index.
+    ambiguous = body + "\n\n" + original.replace("subscript", "superscript")
+    assert not located_focus_sentences(ambiguous, copied, "temperature", [{"start": 0, "end": len(ambiguous)}])
 
 
 def test_worksheet_preserves_only_explicit_vertical_group_labels():

@@ -135,19 +135,40 @@ def located_focus_sentences(text, summary, question, windows):
     """Keep complete, unique source sentences that the reader actually selected."""
     remaining = WINDOW_SIZE
     located = {}
+    plain_text = None
     for line in summary.splitlines():
         quote = line.strip().strip('"“”')
         if not 32 <= len(quote) <= remaining:
             continue
         start = text.find(quote)
-        if start < 0 or start in located or text.find(quote, start + 1) >= 0:
-            continue
         end = start + len(quote)
+        if start < 0:
+            # A reader may copy the printed token without the annotation
+            # added by our HTML/JATS reader. Keep its original role and bytes
+            # in the retained passage, and require a unique full match.
+            if plain_text is None:
+                offsets = []
+                cursor = 0
+                for marker in re.finditer(r"\[(?:subscript|superscript):([^\[\]\r\n]+)\]", text):
+                    offsets.extend(range(cursor, marker.start()))
+                    offsets.extend(range(marker.start(1), marker.end(1)))
+                    cursor = marker.end()
+                offsets.extend(range(cursor, len(text)))
+                plain_text = "".join(text[i] for i in offsets)
+            pos = plain_text.find(quote)
+            if pos < 0 or plain_text.find(quote, pos + 1) >= 0:
+                continue
+            start = offsets[pos]
+            end = offsets[pos + len(quote) - 1] + 1
+        elif text.find(quote, start + 1) >= 0:
+            continue
+        if start in located or end - start > remaining:
+            continue
         if not quote.endswith((".", "?", "!", "。", "？", "！")):
             # Readers sometimes omit a trailing parenthetical or punctuation.
             # Carry the complete original ending, including any qualification.
             ending = re.match(r"(?:[ \t]*\([^()\n]{1,120}\))*[.!?。！？]", text[end:end + 240])
-            if not ending or len(quote) + ending.end() > remaining:
+            if not ending or end - start + ending.end() > remaining:
                 continue
             end += ending.end()
         if not any(w["start"] <= start and end <= w["end"] for w in windows):
