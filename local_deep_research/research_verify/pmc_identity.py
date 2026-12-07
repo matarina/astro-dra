@@ -258,6 +258,40 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
     if require_body and not any(part.strip() for part in parts[prefix_count:]):
         return None
     back = next((e for e in root if local(e) == "back"), None)
+    if metadata is not None:
+        links = {}
+        remaining = 4094  # Leave space for the JSON list brackets.
+        for part in (body, back):
+            if part is None:
+                continue
+            for section in part.iter():
+                if local(section) not in {"sec", "notes"}:
+                    continue
+                section_type = (section.get("sec-type") or section.get("notes-type") or "").casefold()
+                heading = " ".join(section.findtext("{*}title", "").split()).casefold().rstrip(".")
+                if section_type not in {"data-availability", "data-and-code-availability"} and heading not in {
+                    "data availability", "data availability statement", "data and code availability",
+                    "data, materials, and software availability",
+                }:
+                    continue
+                for element in section.findall(".//{*}ext-link"):
+                    url = element.get("{http://www.w3.org/1999/xlink}href", "").strip()
+                    if url in links:
+                        continue
+                    try:
+                        parsed = urlparse(url)
+                    except ValueError:
+                        continue
+                    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+                        continue
+                    label = " ".join("".join(element.itertext()).split())
+                    record = {"label": label or url, "url": url}
+                    length = len(json.dumps(record, ensure_ascii=False)) + 2
+                    if length <= remaining:
+                        links[url] = record
+                        remaining -= length
+        if links:
+            metadata["author_data_links"] = list(links.values())
     if reference_lookup is not None and body is not None:
         reference_lookup.update(_cited_references(body, back))
     if back is not None:

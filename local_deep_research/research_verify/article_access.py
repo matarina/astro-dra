@@ -66,6 +66,8 @@ def _store_body(source, article):
         _archive_supplements=article.get("archive_supplements", {}),
         _article_route_complete=True,
     )
+    if links := article.get("author_data_links"):
+        source["author_data_links"] = links
     # Any previously extracted preview passages describe a different input.
     source.pop("_evidence_passages", None)
     source.pop("_focused_reread", None)

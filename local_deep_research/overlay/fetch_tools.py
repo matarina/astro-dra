@@ -431,6 +431,8 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
                 _body_references=article.get("references", {}),
                 _body_version=article.get("version", "unknown"),
             )
+            if links := article.get("author_data_links"):
+                updated["author_data_links"] = links
         for event in client.events:
             logger.info(
                 "Article retrieval source={} host={} status={}",

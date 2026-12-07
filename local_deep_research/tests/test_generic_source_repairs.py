@@ -17,6 +17,34 @@ from test_synthesis_trace import read_stages
 from research_verify.generation import format_source_documents
 
 
+def test_jats_author_data_links_reach_the_bound_article_view():
+    from research_verify.article_access import _store_body
+    from research_verify.evidence_cards import additional_source_metadata
+    from research_verify.pmc_identity import article_text
+
+    doi = "10.1000/field-study"
+    url = "https://example.org/datasets/field-study"
+    xml = f'''<article xmlns:xlink="http://www.w3.org/1999/xlink">
+      <front><article-meta><article-id pub-id-type="doi">{doi}</article-id>
+      <article-id pub-id-type="pmid">123</article-id><title-group><article-title>Field study</article-title></title-group>
+      </article-meta></front>
+      <body><p>We measured site temperatures. <ext-link xlink:href="https://example.org/background">Background</ext-link></p></body>
+      <back><notes notes-type="data-availability"><title>Data availability</title>
+      <p>Measurements are available at <ext-link xlink:href="{url}">Temperature observations</ext-link>.
+      <ext-link xlink:href="{url}">Duplicate download</ext-link></p></notes></back></article>'''
+    source = {"doi": doi, "pmid": "123", "index": 7, "title": "Field study"}
+    metadata = {}
+    body = article_text(xml, source, pmid="123", require_body=True, metadata=metadata)
+    _store_body(source, {**metadata, "body": body, "url": "https://example.org/article", "status": "retrieved_full_text"})
+    doc = SimpleNamespace(page_content=source["fetched_content"], metadata={
+        "index": 7, "title": source["title"], "additional_source_metadata": additional_source_metadata(source),
+    })
+
+    assert "Measurements are available at Temperature observations" in body
+    assert source["author_data_links"] == [{"label": "Temperature observations", "url": url}]
+    assert url in format_source_documents([doc]).views[7]["metadata"]
+
+
 @pytest.mark.parametrize(("original_title", "already_verified"), [
     (None, False),
     ("An unrelated paper", False),

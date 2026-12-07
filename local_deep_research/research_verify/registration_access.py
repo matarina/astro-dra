@@ -119,7 +119,7 @@ class RegistrationAccess:
                             continue
                         for key in ("fetched_content", "_body_url", "_body_acquisition", "_body_pmcid",
                                     "_body_version", "_body_sections", "_body_references", "_archive_supplements",
-                                    "_article_route_complete", "_fulltext_access", "_body_attempts"):
+                                    "_article_route_complete", "_fulltext_access", "_body_attempts", "author_data_links"):
                             if key in result:
                                 source[key] = result[key]
                         if result.get("abstract") and not source.get("abstract"):
