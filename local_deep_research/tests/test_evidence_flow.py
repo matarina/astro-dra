@@ -112,9 +112,12 @@ def test_repeated_or_overlapping_span_is_not_guessed():
 
 def test_claim_ids_preserve_original_markdown_and_reject_unknown_ids():
     claims={3:{'text':'**Observed tissue B** [7].'}}
-    issues=parse_review(json.dumps({'issues':[{'claim_id':3,'evidence_source_id':7},
-        {'claim_id':4,'evidence_source_id':7},{'claim_id':True}]}),claims)
-    assert issues==[{'claim_id':3,'evidence_source_id':7,'source_id':7,'statement':'**Observed tissue B** [7].'}]
+    issues=parse_review(json.dumps({'issues':[
+        {'claim_id':3,'evidence_source_id':7,'status':'internal_inconsistency'},
+        {'claim_id':4,'evidence_source_id':7,'status':'internal_inconsistency'},
+        {'claim_id':True,'status':'internal_inconsistency'}]}),claims)
+    assert issues==[{'claim_id':3,'evidence_source_id':7,'source_id':7,
+                     'status':'internal_inconsistency','statement':'**Observed tissue B** [7].'}]
 
 
 def test_metadata_aggregate_repair_accepts_explicit_source_quote_pairs():
@@ -165,6 +168,24 @@ def test_unreviewed_claims_are_not_silently_marked_supported():
     issues=parse_review('{"issues":[{"claim_id":0,"status":"supported"}]}',
         {0:{'text':'First [7].'},1:{'text':'Second [7].'}})
     assert issues==[{'status':'review_claims_unchecked','claim_ids':[1]}]
+
+
+@pytest.mark.parametrize('invalid_verdict', [{}, {'status': None}, {'status': 'unknown'}])
+def test_review_rows_without_a_verdict_leave_claim_unchecked(invalid_verdict):
+    quote = 'The survey recorded 23 monitoring stations.'
+    claims = {
+        0: {'text': 'The survey recorded 23 stations [7].', 'source_ids': [7]},
+        1: {'text': 'The survey recorded 32 stations [7].', 'source_ids': [7]},
+    }
+    response = {'issues': [
+        {'claim_id': 0, 'status': 'supported', 'source_id': 7, 'evidence_quote': quote},
+        {'claim_id': 1, 'evidence_source_id': 7, 'evidence_quote': quote,
+         'atom_checks': [{'attribute': 'quantity', 'result': 'contradiction', 'evidence_quote': quote}],
+         'replacement': 'The survey recorded 23 stations [7].', **invalid_verdict},
+    ]}
+    issues, checked = parse_review(json.dumps(response), claims, include_checked=True, material={7: quote})
+    assert [item['claim_id'] for item in checked] == [0]
+    assert issues == [{'status': 'review_claims_unchecked', 'claim_ids': [1]}]
 
 
 def test_matching_method_cannot_erase_an_explicit_study_scope_conflict():

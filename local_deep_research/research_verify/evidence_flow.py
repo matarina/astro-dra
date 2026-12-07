@@ -244,7 +244,11 @@ def parse_review(text, claims=None, *, include_checked=False, material=None):
     issues=[]
     seen=set();checked=[]
     for issue in obj['issues'][:50]:
-        if not isinstance(issue,dict):continue
+        if not isinstance(issue, dict) or issue.get('status') not in (
+            'correct', 'supported', 'report_context', 'internal_inconsistency', 'contradiction',
+            'version_update', 'scope_correction', 'insufficient_evidence', 'not_reported',
+        ):
+            continue
         if 'claim_id' in issue and claims is not None:
             claim_id=issue['claim_id']
             if type(claim_id) is not int or claim_id not in claims:continue
