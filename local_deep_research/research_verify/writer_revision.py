@@ -89,7 +89,7 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
         if reply.get('action') == 'keep':
             return {**pending, 'writer_revision': 'keep'}
         text = reply.get('replacement')
-        if reply.get('action') != 'rewrite' or not isinstance(text, str) or cited_indices(text):
+        if reply.get('action') != 'rewrite' or not isinstance(text, str):
             raise ValueError('invalid replacement')
         wording = re.sub(r'\{E[0-9]+\}', '', text)
         if not any(ch.isalnum() for ch in wording) or re.search(r'\n[ \t]*\n', text):
@@ -97,6 +97,12 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
         ids = re.findall(r'\{(E[0-9]+)\}', text)
         if not ids or any(key not in catalog for key in ids):
             raise ValueError('unknown or missing evidence marker')
+        # A retained list or table label can repeat an original citation.
+        # Require the same source to be bound by a verified evidence marker.
+        retained_ids = set(cited_indices(issue['statement']))
+        marked_ids = {catalog[key]['source_id'] for key in ids}
+        if not set(cited_indices(text)) <= retained_ids & marked_ids:
+            raise ValueError('unbound literal reference')
         resolved = re.sub(r'\{(E[0-9]+)\}', lambda m: f"[{catalog[m[1]]['source_id']}]", text)
         if re.search(r'\{E[^}]*', resolved):
             raise ValueError('invalid evidence marker')

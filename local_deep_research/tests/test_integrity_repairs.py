@@ -269,6 +269,27 @@ def test_compact_review_keeps_online_and_record_dates_for_the_same_source():
     assert "Online publication date:" not in material.views[2]["metadata"]
 
 
+@pytest.mark.parametrize("label, expected", [
+    (7, "proposed"), (8, "unavailable"), (9, "unavailable"),
+])
+def test_local_repair_preserves_only_original_labels_bound_by_a_marker(label, expected):
+    from research_verify.writer_revision import revise_finding
+
+    quote = "The field station measured surface temperature."
+    statement = "- **[7]** reports a wider study alongside the comparison [8]."
+    issue = {"status": "scope_correction", "statement": statement, "source_id": 7, "evidence_quote": [quote]}
+    claim = {"source_ids": [7, 8]}
+
+    def invoke(*args, **kwargs):
+        return json.dumps({"action": "rewrite", "replacement": f"- **[{label}]** measured surface temperature {{E1}}."})
+
+    out = revise_finding(issue, claim, {7: quote, 8: quote}, "Compare studies.", invoke, DISABLED, 2)
+    assert out["writer_revision"] == expected
+    if expected == "proposed":
+        assert out["replacement"] == "- **[7]** measured surface temperature [7]."
+        assert out["evidence_sources"] == [{"source_id": 7, "quote": quote}]
+
+
 def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):
     from datetime import UTC, datetime
 
