@@ -27,7 +27,14 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
         client = fetcher or EvidenceFetcher(handler.settings_snapshot, seconds=16, requests=5)
         pmcid = source.get("_body_pmcid") or identity_fields(source).get("pmcid")
         from .registration_access import registration_only
-        if not raw and not registration_only():
+        # A specific evidence gap can justify a first read of a paper skipped at registration.
+        registered_access = registration_only()
+        first_targeted_read = (
+            registered_access and stage == "review_targeted_reread"
+            and question and source.get("_registration_access") == "not_requested"
+            and not source.get("_body_attempts")
+        )
+        if not raw and (not registered_access or first_targeted_read):
             before = len(getattr(client, "events", ()))
             try:
                 if hasattr(client, "source_article"):
@@ -41,6 +48,8 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
                 article = None
                 receipt["error_type"] = type(exc).__name__
             attempts = getattr(client, "events", ())[before:]
+            if first_targeted_read and not article and not attempts:
+                attempts = [{"status": "body_unavailable"}]
             receipt["transport_events"] = attempts
             if attempts:
                 source.setdefault("_body_attempts", []).extend(attempts)

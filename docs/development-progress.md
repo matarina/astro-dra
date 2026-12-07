@@ -450,3 +450,13 @@ writer 收到长度终止时最多续写两次，续写必须复现前段末尾�
 将根 README 更新为技术栈、主从智能体、预算、查询与证据、writer、核查、发布、记忆和调试的工程入口。文档索引链接新版 README 和 168 条提示词清单。核验 117 个相对链接、Compose 配置、文档空白检查和根 Dockerfile 构建。
 
 在相同的离线依赖和同一固定上游基础镜像上比较原远程 main 与候选分支。原 main 为 555 项通过、88 项失败，候选为 651 项通过、85 项失败。候选失败集合是原 main 的子集，与当前 5006 镜像复跑结果一致。两项子任务交接回归和一项年份标准化回归从失败改为通过。验证未启动或替换 5006 服务。
+
+### 2026-12-07 · 定向审读补文与报告排序
+
+将报告排序改动合入 `main`。写作材料只在明确要求按期刊影响因子排序时标记该顺序。06 改写的同源实际写作耗时 181.474 秒，保留 16 条引用，说明默认列表按来源编号排列。独立 SPRINT 对照耗时 43.440 秒，保留原试验范围。 [06 写作回执](/data1/maxw/astro-dra-artifacts/review-bound-reread-REPzIhnw/writer-requested-order/06-paraphrase/receipt.json) · [SPRINT 写作回执](/data1/maxw/astro-dra-artifacts/review-bound-reread-REPzIhnw/writer-requested-order/trial-origin/receipt.json)
+
+将写前补读的扩大候选保留在隔离实验中。固定来源的反例对照中，基线用摘要并标记待核，候选全文找到了「既往已发表数据」的依据，成稿仍把该文计入符合条件的篇数，同时在正文交代数据再利用。两臂分别耗时 96.063 秒和 204.811 秒。 [基线报告](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/output/synthesis-baseline-original/report.md) · [候选报告](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/output/synthesis-tree-original/report.md)
+
+05 原题的 Jalkanen 单篇对照使用相同输入哈希及 DeepSeek 后端。候选取回同篇 PMC 全文，保留八段有原文位置的摘录。成稿补回 Visium、36 份空间样本和 61,560 个 spot，两臂均有「阑尾脂垂」的解剖误译。基线耗时 127.243 秒、11,854 tokens，候选耗时 193.211 秒、42,970 tokens。 [基线](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/output-primary/synthesis-baseline-original/report.md) · [候选](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/output-primary/synthesis-tree-original/report.md)
+
+将审读明确请求同篇全文的路径合入 `main`。登记时未请求过正文的论文可在现有审读预算内补取一次，成功时将带位置的原文交回同一论断的审读。独立伦敦低排放区对照使用同一份稿件与归档正文。基线零次取文，新版一次取文并让审读看到六段原文，稿件全文一致，本次审读回放耗时 108.187 秒。五个安装版测试套件共 133 项通过，五个失败与干净基线的用例 ID 完全相同。 [伦敦基线](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/review-output/baseline/london/receipt.json) · [审读回执](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/review-output/review-only/london/receipt.json) · [回归日志](/data1/maxw/astro-dra-artifacts/main-verified-fulltext-xxb1Zo/pytest-review-only.log)

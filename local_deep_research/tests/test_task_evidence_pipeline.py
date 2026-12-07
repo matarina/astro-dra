@@ -117,6 +117,39 @@ def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     assert with_legacy_flag.views == material.views
 
 
+@pytest.mark.parametrize("stage, registration_status, found, expected_calls", [
+    ("review_targeted_reread", "not_requested", True, 1),
+    ("review_targeted_reread", "not_requested", False, 1),
+    ("review_targeted_reread", "unresolved", False, 0),
+    ("task_evidence_reread", "not_requested", False, 0),
+    ("subtask_reread", "not_requested", False, 0),
+])
+def test_targeted_body_read_after_registration(monkeypatch, stage, registration_status, found, expected_calls):
+    from research_verify.task_evidence import gather_evidence
+
+    monkeypatch.setenv("DRA_ARTICLE_ACCESS_AT_REGISTRATION", "1")
+    url = "https://example.org/field"
+    source = {"index": 1, "doi": "10.1000/field", "link": url, "_registration_access": registration_status}
+    original = "Methods\n\nThe survey covered seventeen sites."
+    calls = []
+
+    def read_article(record):
+        calls.append(record["index"])
+        if found:
+            return {"body": original, "url": url, "status": "retrieved_full_text"}
+
+    fetcher = SimpleNamespace(events=[], source_article=read_article)
+    handler = SimpleNamespace(settings_snapshot={})
+    trace = SimpleNamespace(record=lambda *args: None)
+    targets = [(1, "How many sites were surveyed?")]
+    for _ in range(2):
+        assert gather_evidence(handler, [source], targets, trace, stage, fetcher, model_passages=False) is found
+    assert len(calls) == expected_calls
+    if found:
+        assert source["fetched_content"] == original
+        assert any("seventeen sites" in row["text"] for row in source["_evidence_passages"])
+
+
 def test_reread_planner_sees_later_candidates_within_its_budget(monkeypatch):
     from research_verify import task_evidence
 

@@ -631,13 +631,20 @@ def test_stream_callback_receives_only_the_final_repaired_text(native_review_onl
     assert seen==[result['content']]==['Object A was measured [7].']
 
 
-def test_insufficient_evidence_can_be_supplemented_once_then_rechecked(native_review_only):
+@pytest.mark.parametrize("registered_access", [False, True])
+def test_insufficient_evidence_can_be_supplemented_once_then_rechecked(
+    native_review_only, monkeypatch, registered_access,
+):
+    monkeypatch.setenv("DRA_ARTICLE_ACCESS_AT_REGISTRATION", "1" if registered_access else "0")
     class Fetch:
         remaining=4
         def article(self,source):self.remaining-=1;return 'Detailed methods used measurement system Q for all samples.'
     class Model:
         calls=0
         def invoke(self,prompt):
+            if "Source windows:" in prompt:
+                windows = json.loads(prompt.split("Source windows:\n", 1)[1])
+                return SimpleNamespace(content=json.dumps({"selected_source_ids": [int(i) for i in windows]}))
             self.calls+=1
             if self.calls==1:return SimpleNamespace(content='Used system P [7].')
             if self.calls==2:return SimpleNamespace(content=json.dumps({'issues':[{'statement':'Used system P [7].',
@@ -651,6 +658,9 @@ def test_insufficient_evidence_can_be_supplemented_once_then_rechecked(native_re
             return SimpleNamespace(content='{"decisions":[{"candidate_index":0,"original_supported":false,"replacement_supported":true,"same_analysis":true}]}')
     writer=handler(Model());writer.evidence_fetcher=Fetch();writer.settings_snapshot={'general.enable_fact_checking':True}
     sources=[{'index':7,'abstract':'We studied the distribution of measurements.'}]
+    if registered_access:
+        sources[0].update(doi="10.1234/system", link="https://doi.org/10.1234/system",
+                          _registration_access="not_requested")
     result=writer.analyze_followup('Question',sources,'Draft [7].',0)
     assert result['content']=='Used system Q [7].' and writer.llm.calls==5
     assert 'fetched_content' in sources[0]

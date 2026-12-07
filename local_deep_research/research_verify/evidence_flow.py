@@ -1567,8 +1567,9 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
             if round_no or not any(i.get('request') for i in unresolved):break
             if network_state.get('fetcher') is None:
                 network_state['fetcher']=EvidenceFetcher(handler.settings_snapshot,seconds=45,requests=16)
+            from .registration_access import registration_only
             new_ids = supplement(unresolved,sources,network_state['fetcher'],register=register,trace=trace,
-                                 handler=handler if getattr(handler, 'task_plan', None) else None,
+                                 handler=handler if atomic_review or registration_only() else None,
                                  question=question, invoke=invoke)
             if not new_ids:break
             documents = handler._create_documents(sources)
