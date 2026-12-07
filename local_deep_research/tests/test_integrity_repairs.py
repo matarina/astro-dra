@@ -269,6 +269,36 @@ def test_compact_review_keeps_online_and_record_dates_for_the_same_source():
     assert "Online publication date:" not in material.views[2]["metadata"]
 
 
+@pytest.mark.parametrize("other_basis, repeated, expected", [
+    ("retrieved article text", False, {1, 2}),
+    ("search snippet", False, {1}),
+    ("retrieved article text", True, {1}),
+])
+def test_review_checks_unique_acquired_quotation_matches_without_assigning_citations(other_basis, repeated, expected):
+    from research_verify.evidence_flow import _review_material
+
+    quote = "The field station sampled atmospheric temperature ten metres above ground."
+    sources = [
+        (1, "Different work measured the water surface.", "abstract (not the full paper)"),
+        (2, "Measurements.\n\n" + quote, other_basis),
+    ]
+    if repeated:
+        sources.append((3, quote, "retrieved article text"))
+    documents = [SimpleNamespace(page_content=text, metadata={"index": index, "title": f"Study {index}",
+                                "evidence_type": basis}) for index, text, basis in sources]
+    claims = {0: {"text": f'The paper states “{quote}” [1].', "source_ids": [1]}}
+    material, review_claims = _review_material(documents, "Compare measurement methods", claims, {1}, 8000)
+
+    assert set(material.views) == expected
+    assert review_claims[0]["source_ids"] == [1]
+    if 2 in expected:
+        assert quote in material.views[2]["text"]
+        assert review_claims[0]["exact_quotation_matches_in_other_sources"] == [{"source_id": 2, "quote": quote}]
+        assert "exact_quotation_matches_in_other_sources" not in claims[0]
+    else:
+        assert review_claims == claims
+
+
 @pytest.mark.parametrize("label, expected", [
     (7, "proposed"), (8, "unavailable"), (9, "unavailable"),
 ])
@@ -288,6 +318,40 @@ def test_local_repair_preserves_only_original_labels_bound_by_a_marker(label, ex
     if expected == "proposed":
         assert out["replacement"] == "- **[7]** measured surface temperature [7]."
         assert out["evidence_sources"] == [{"source_id": 7, "quote": quote}]
+
+
+@pytest.mark.parametrize("formatting, expected", [
+    ("continuous", "proposed"),
+    ("unicode", "proposed"),
+    ("separate_passages", "no_located_excerpt"),
+    ("repeated", "no_located_excerpt"),
+    ("another_source", "no_located_excerpt"),
+])
+def test_revision_restores_a_unique_contiguous_quotation_in_its_own_source(formatting, expected):
+    from research_verify.writer_revision import revise_finding
+
+    head = "Temperature probes were placed beneath the ice"
+    tail = "and the measurements were repeated at ten outdoor stations."
+    complete = head + " at a fixed depth recorded for each lake " + tail
+    text = complete
+    if formatting == "separate_passages":
+        text = head + "\n\n" + tail
+    elif formatting == "repeated":
+        text = complete + "\n\n" + complete
+    source = 2 if formatting == "another_source" else 1
+    shortened = head + (" … " if formatting == "unicode" else " ... ") + tail
+    issue = {"status": "contradiction", "statement": "Temperature was measured above the ice [1].",
+             "source_id": 1, "evidence_quote": [shortened]}
+
+    def invoke(prompt, **options):
+        assert complete in prompt
+        return json.dumps({"action": "rewrite", "replacement": "Temperature was measured beneath the ice {E1}."})
+
+    result = revise_finding(issue, {"source_ids": [1]}, {source: text}, "How was it measured?",
+                            invoke, DISABLED, 2)
+    assert result["writer_revision"] == expected
+    if expected == "proposed":
+        assert result["evidence_sources"] == [{"source_id": 1, "quote": complete}]
 
 
 def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):

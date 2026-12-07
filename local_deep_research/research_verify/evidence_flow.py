@@ -14,6 +14,7 @@ import re
 from bisect import bisect_right
 from dataclasses import replace
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from .search_execution import format_search_execution
 from .citation_display import cited_indices
@@ -634,6 +635,12 @@ def review_prompt(question, answer, material, targets=None, claims=None, structu
             claim_payload = [{**claim, 'literal_assertion_spans': literal_assertion_spans(claim['text'])}
                              for claim in claim_payload]
         claims_text=json.dumps(claim_payload,ensure_ascii=False)
+        if any('exact_quotation_matches_in_other_sources' in claim for claim in claim_payload):
+            discovery_context += (
+                '\nFor exact quotation matches in other sources, check the original attribution '
+                'against its cited paper. A literal match in another paper establishes what that '
+                'paper says, not exclusive origin. Use the study context and preserve supported clauses.\n'
+            )
     else:
         claims_text=answer
     structure_items = list(structure_spans or [])
@@ -1186,6 +1193,44 @@ def _review_material(documents, query, claims, required_ids, budget, *,
             else:
                 raise
         material = SourceMaterial(compact, compact_views)
+    # A literal in another acquired paper helps check attribution without
+    # making that paper part of the claim's original citations.
+    quoted_claims = {}
+    for claim_id, claim in claims.items():
+        if not claim['source_ids']:
+            continue
+        for match in re.finditer(r'"([^"\n]{32,400})"|“([^”\n]{32,400})”', claim['text']):
+            quote = (match[1] or match[2]).strip()
+            if len(quote) < 32:
+                continue
+            matches = [doc for doc in documents if doc.metadata.get('evidence_type') != 'search snippet'
+                       and quote in (doc.page_content or '')]
+            if len(matches) != 1:
+                continue
+            doc = matches[0]
+            index = int(doc.metadata['index'])
+            if index in claim['source_ids'] or index in cited_indices(claim.get('table_context') or ''):
+                continue
+            if index not in material.views:
+                original = doc.page_content
+                start = original.index(quote)
+                context = original[max(0, start - 180):start + len(quote) + 300]
+                excerpt = SimpleNamespace(page_content=context, metadata={
+                    **{key: doc.metadata[key] for key in ('index', 'title', 'source', 'doi', 'pmid')
+                       if key in doc.metadata},
+                    'evidence_type': 'context for an exact quotation match in acquired text (excerpt)',
+                })
+                views = []
+                _, block = next(_source_blocks([excerpt], query, views))
+                if len(material) + len(block) + 2 > budget:
+                    continue
+                view = {**views[0], 'available_chars': len(original), 'available_sha256': text_digest(original)}
+                material = SourceMaterial(str(material) + '\n\n' + block, {**material.views, index: view})
+            if quote in material.views[index]['text']:
+                quoted_claims.setdefault(claim_id, []).append({'quote': quote, 'source_id': index})
+    if quoted_claims:
+        claims = {claim_id: {**claim, 'exact_quotation_matches_in_other_sources': quoted_claims[claim_id]}
+                  if claim_id in quoted_claims else claim for claim_id, claim in claims.items()}
     headers = {claim['table_context'] for claim in claims.values() if claim.get('table_context')}
     citations = {header: set(cited_indices(header)) for header in headers}
     context_ids = set().union(*citations.values())
