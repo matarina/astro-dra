@@ -126,3 +126,56 @@ def test_xml_body_does_not_spend_excerpt_budget_on_authors_and_references():
     text = article_text(xml, {}, pmid='123')
     assert 'Abstract finding.' in text and 'Methods\n\nEndpoint regression did not improve.' in text
     assert 'Irrelevant author' not in text and 'Unrelated referenced claim' not in text
+
+
+def test_bibliographic_lookup_leads_use_only_unambiguous_visible_cross_references():
+    from research_verify.pmc_identity import reference_navigation
+
+    xml = """<article><front><article-meta><article-id pub-id-type="pmid">123</article-id>
+    </article-meta></front><body><p>Original records
+    <xref ref-type="bibr" rid="a">4</xref><xref ref-type="bibr" rid="b">7</xref>
+    <xref ref-type="bibr" rid="a">X</xref><xref ref-type="bibr" rid="b">X</xref>.</p></body>
+    <back><ref-list><ref id="a"><element-citation><pub-id pub-id-type="pmid">42</pub-id>
+    </element-citation></ref><ref id="b"><mixed-citation>Other paper
+    <pub-id pub-id-type="doi">10.1000/example</pub-id></mixed-citation></ref></ref-list></back></article>"""
+    lookup = {}
+    text = article_text(xml, {}, "123", require_body=True, reference_lookup=lookup)
+    assert text == article_text(xml, {}, "123", require_body=True)
+    assert lookup == {"4": "PMID 42", "7": "DOI 10.1000/example"}
+    leads = reference_navigation("First [article-ref:4]. Again [article-ref:4]. See [7].", lookup)
+    assert leads.count("PMID 42") == 1 and "10.1000/example" not in leads
+    assert reference_navigation("See [article-ref:X].", lookup) == ""
+
+
+def test_bibliographic_lookup_leads_exclude_ranges_and_prefer_single_pmid():
+    from research_verify.pmc_identity import reference_locators
+
+    references = {
+        "5–7": "DOI 10.1000/correction, PMID 42",
+        "5": "DOI 10.1000/correction, PMID 42",
+        "Example et al.": "PMID 42",
+        "7": "DOI 10.1000/other",
+        "9": "PMID 91, PMID 92",
+        "10": "DOI 10.1000/first, DOI 10.1000/second",
+    }
+    passage = "See [article-ref:5–7], [article-ref:5], [article-ref:Example et al.] and [article-ref:7]."
+    assert reference_locators(passage, references, limit=2) == ["5 → PMID 42", "7 → DOI 10.1000/other"]
+    assert reference_locators("See [article-ref:5–7], [article-ref:9] and [article-ref:10].", references) == []
+    assert references["5"] == "DOI 10.1000/correction, PMID 42"
+
+
+def test_lookup_leads_keep_the_label_when_superscript_is_inside_a_reference():
+    from research_verify.pmc_identity import reference_locators
+
+    xml = """<article><front><article-meta><article-id pub-id-type="pmid">123</article-id>
+    </article-meta></front><body><p>Air temperature<sup>5</sup> and rainfall
+    <xref ref-type="bibr" rid="r7"><sup>7</sup></xref>.</p></body>
+    <back><ref-list><ref id="r7"><element-citation><pub-id pub-id-type="doi">10.1000/rain</pub-id>
+    </element-citation></ref></ref-list></back></article>"""
+    lookup = {}
+    passage = article_text(xml, {}, "123", require_body=True, reference_lookup=lookup)
+    assert reference_locators(passage, lookup) == ["7 → DOI 10.1000/rain"]
+    archived = "[superscript:5] [article-ref: [superscript:7]] [article-ref: [superscript:5–7]]"
+    assert reference_locators(archived, {**lookup, "5": "PMID 42", "5–7": "PMID 55"}) == [
+        "7 → DOI 10.1000/rain",
+    ]

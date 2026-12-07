@@ -285,11 +285,26 @@ def _cited_references(body, back):
 
 
 def reference_locators(text, references, *, limit=6):
-    """Resolve only cross-references visible in the supplied passage."""
+    """Return one lookup identifier per visible, unambiguous reference."""
     if not references:
         return []
+    # JATS can put the superscript inside the bibliographic xref. Its
+    # bibliography key is the visible label, including in archived passages.
+    text = re.sub(r"\[article-ref:[ \t]*\[superscript:([^\[\]\n]+)\][ \t]*\]",
+                  r"[article-ref:\1]", text)
     labels = dict.fromkeys(re.findall(r"\[article-ref:([^\]\n]+)\]", text))
-    return [f"{label} → {references[label]}" for label in labels if label in references][:limit]
+    leads = {}
+    for label in labels:
+        if label not in references or re.fullmatch(r"\d+\s*[-–—−]\s*\d+", label):
+            continue
+        locators = references[label].split(", ")
+        # A publisher may supply a correction DOI alongside the original PMID.
+        # Use the exact PubMed lookup when available and keep the supplied DOI
+        # in the source metadata for provenance.
+        choices = [locator for locator in locators if locator.startswith("PMID ")] or locators
+        if len(choices) == 1:
+            leads.setdefault(choices[0], label)
+    return [f"{label} → {locator}" for locator, label in leads.items()][:limit]
 
 
 def reference_navigation(text, references):
