@@ -645,3 +645,5 @@ writer 收到长度终止时最多续写两次，续写必须复现前段末尾�
 | AD 两项独立研究 | 9.608／4,753 | 31.360／15,731 | 27.186／33,883 |
 
 用量包括读文和写作，定向重读还包括两次或三次选段。三组对照冻结全文，不含联网发现及写后事实核查。宽版与限额版共用的写作材料回归在基线得到 214 通过、1 预期失败，候选 215 通过。因 05 的新错归或有效内容缺失，撤回补段候选，保留原文、报告、调用回执和补丁。反馈第 26 项仍待用完整原题验证。 [复验材料](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2)
+
+单独重放上述定向重读后的写作请求，将早期读文已经定位、且逐字存在于同一写作材料的摘录补进读文笔记。05 两臂均保留 FFPE、每条件四例及取样方式，均漏掉图谱 70 人和 171,247 个细胞，单次写作用时 3.992／3.594 秒，6,543／6,712 tokens。教育对照两臂均保留正确的三项组间比较，3.784／3.387 秒，7,539／7,897 tokens。这个隔离对照表明，单靠重复已见原句未能恢复缺失的图谱规模。 [05 对照](</data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-baseline-report-note-coverage>) · [05 补笔记](</data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-candidate-report-note-coverage>) · [教育对照](</data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/education-baseline-report-note-coverage>) · [教育补笔记](</data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/education-candidate-report-note-coverage>)
