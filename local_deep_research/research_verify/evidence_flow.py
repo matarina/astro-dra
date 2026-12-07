@@ -2108,8 +2108,7 @@ Provide the answer with citations. Do not create the bibliography or invent sour
                 trace.record('writer_exposure_snapshot', {'batch': number, 'snapshot': writer_exposure})
             except (KeyError, TypeError, ValueError) as exc:
                 trace.record('writer_exposure_unavailable', {'batch': number, 'error_type': type(exc).__name__})
-        # Buffer when reviewing: clients must not see a pre-repair answer that
-        # differs from the final returned/stored text.
+        # Buffer when model review needs the complete report for revision.
         writer = handler._invoke_text if reviewing else handler._invoke_with_streaming
         try:
             answer = writer(prompt, trace=trace, stage='writer')
@@ -2118,49 +2117,49 @@ Provide the answer with citations. Do not create the bibliography or invent sour
             raise
         writer_incomplete |= getattr(handler, "_writer_incomplete", False)
         applied, unresolved, checked_units = [], [], []
-        if reviewing:
+        # Reconcile the final bibliographic identifier against the cited
+        # source. The optional model review consumes the reconciled text.
+        identifier_edits = []
+        if "pmid" in answer.lower() and "doi" in answer.lower():
             from .source_identity import identity_provenance
             from .textutil import extract_doi
 
-            # Correct a printed DOI only when its adjacent PMID and sole
-            # citation bind the pair to the same authoritative record.
-            identifier_edits = []
-            if "pmid" in answer.lower() and "doi" in answer.lower():
-                registered = {int(source["index"]): source for source in sources}
-                for unit in review_units(answer):
-                    if len(unit.citations) != 1:
-                        continue
-                    tokens = list(re.finditer(r"10\.[0-9]{4,9}/[A-Z0-9._/-]+", unit.text, re.I | re.ASCII))
-                    if len(tokens) != 1 or len(re.findall(r"\bPMID\b", unit.text, re.I)) != 1:
-                        continue
-                    token = tokens[0]
-                    pair = re.search(
-                        r"\bPMID[ \t]*[:：]?[ \t]*([1-9][0-9]*)"
-                        r"(?:[ \t]*[;；,，][ \t]*|[ \t]+)DOI[ \t]*[:：]?[ \t]*$",
-                        unit.text[:token.start()], re.I,
-                    )
-                    printed = extract_doi(token[0])
-                    # A partially matched or compound DOI is left for normal review.
-                    following = unit.text[token.end():token.end() + 1]
-                    if not pair or not printed or (following and following not in " \t\r\n。，；、！？（）"):
-                        continue
-                    index = unit.citations[0]
-                    proof = identity_provenance(registered.get(index, {}))
-                    ids = proof.get("identifiers", {})
-                    recorded = ids.get("doi")
-                    metadata = material.views.get(index, {}).get("metadata", "")
-                    if (proof["status"] != "confirmed" or ids.get("pmid") != pair[1]
-                            or not recorded or recorded.casefold() == printed.casefold()
-                            or f"doi: {recorded.casefold()}" not in metadata.casefold().splitlines()):
-                        continue
-                    start = unit.report_start + token.start()
-                    identifier_edits.append({"start": start, "source_id": index, "pmid": pair[1],
-                                             "before": printed, "after": recorded})
-            for edit in reversed(identifier_edits):
-                start = edit["start"]
-                answer = answer[:start] + edit["after"] + answer[start + len(edit["before"]):]
-            if identifier_edits:
-                trace.record('writer_identifier_corrections', {'batch': number, 'edits': identifier_edits})
+            registered = {int(source["index"]): source for source in sources}
+            for unit in review_units(answer):
+                if len(unit.citations) != 1:
+                    continue
+                tokens = list(re.finditer(r"10\.[0-9]{4,9}/[A-Z0-9._/-]+", unit.text, re.I | re.ASCII))
+                if len(tokens) != 1 or len(re.findall(r"\bPMID\b", unit.text, re.I)) != 1:
+                    continue
+                token = tokens[0]
+                pair = re.search(
+                    r"\bPMID[ \t]*[:：]?[ \t]*([1-9][0-9]*)"
+                    r"(?:[ \t]*[;；,，][ \t]*|[ \t]+)DOI[ \t]*[:：]?[ \t]*$",
+                    unit.text[:token.start()], re.I,
+                )
+                printed = extract_doi(token[0])
+                # A partially matched or compound DOI is left for normal review.
+                following = unit.text[token.end():token.end() + 1]
+                if not pair or not printed or (following and following not in " \t\r\n。，；、！？（）"):
+                    continue
+                index = unit.citations[0]
+                proof = identity_provenance(registered.get(index, {}))
+                ids = proof.get("identifiers", {})
+                recorded = ids.get("doi")
+                metadata = material.views.get(index, {}).get("metadata", "")
+                if (proof["status"] != "confirmed" or ids.get("pmid") != pair[1]
+                        or not recorded or recorded.casefold() == printed.casefold()
+                        or f"doi: {recorded.casefold()}" not in metadata.casefold().splitlines()):
+                    continue
+                start = unit.report_start + token.start()
+                identifier_edits.append({"start": start, "source_id": index, "pmid": pair[1],
+                                         "before": printed, "after": recorded})
+        for edit in reversed(identifier_edits):
+            start = edit["start"]
+            answer = answer[:start] + edit["after"] + answer[start + len(edit["before"]):]
+        if identifier_edits:
+            trace.record('writer_identifier_corrections', {'batch': number, 'edits': identifier_edits})
+        if reviewing:
             answer, documents, applied, unresolved, reviewed_ids = review_answer(
                 handler,writer_question,answer,documents,sources,trace,register,number,budget,network_state,call_budget,
                 writer_exposure=writer_exposure, writer_material=material, eligibility=eligibility,

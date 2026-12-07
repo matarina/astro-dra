@@ -255,6 +255,7 @@ def test_generation_ids_then_display_ids_keep_same_sentence_to_work_mapping():
         (1, [4], "doi:10.1234/b"), (2, [17], "doi:10.1234/a")]
 
 
+@pytest.mark.parametrize("review_enabled", [False, True])
 @pytest.mark.parametrize("kind,corrected", [
     ("same_record", True),
     ("different_pmid", False),
@@ -264,7 +265,8 @@ def test_generation_ids_then_display_ids_keep_same_sentence_to_work_mapping():
     ("complex_doi", False),
     ("already_correct", False),
 ])
-def test_report_doi_uses_authoritative_record_for_explicit_cited_pmid(monkeypatch, kind, corrected):
+def test_report_doi_uses_authoritative_record_for_explicit_cited_pmid(
+        monkeypatch, review_enabled, kind, corrected):
     from research_verify import evidence_flow, task_evidence
     from research_verify.record_identity import make_record_provenance
 
@@ -292,8 +294,8 @@ def test_report_doi_uses_authoritative_record_for_explicit_cited_pmid(monkeypatc
     checked = []
     model = SimpleNamespace(invoke=lambda prompt: SimpleNamespace(content=answer))
     writer = handler(model)
-    writer.settings_snapshot = {"general.enable_fact_checking": True}
+    writer.settings_snapshot = {"general.enable_fact_checking": review_enabled}
     outcome = writer.analyze_followup("List the paper's identifier.", [source], "", 0)
     expected = answer.replace(printed, recorded) if corrected else answer
     assert outcome["content"] == expected
-    assert checked == [expected]
+    assert checked == ([expected] if review_enabled else [])
