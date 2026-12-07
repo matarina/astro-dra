@@ -630,3 +630,18 @@ writer 收到长度终止时最多续写两次，续写必须复现前段末尾�
 普通取文入口已有独立 DOI 登记时，旧版为教育论文的新网页链另外登记错误 DOI。候选先取得原刊书目再登记，把作者正文放入同一来源号。05 的标准 DOI 对照仍只登记一次，保存完整正文。聚焦安装回归 193 项通过，两版的四项差异覆盖裸 URL 猜测、声明 DOI 与路径核对、原刊读取和跳转排错。 [旧版去重](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/baseline-alias.json) · [新版去重](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/candidate-alias.json) · [安装测试](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/candidate-focused-installed.log)
 
 在既有默认材料预算下，独立教育题从只列错误 DOI 的无证据回答，变为准确引用原刊，区分即时组间差异未达显著、一个月后达显著，以及不反馈测试与重读的比较。写作综合实耗 4.331／15.274 秒，两／三次模型调用。05 的 Miranda 原刊两臂均正确区分 Xenium 每组 4 人与主单核队列的 25 名配对肥胖者和 24 名瘦对照，保留腹部皮下脂肪、术中切口与减重后脐周针吸的范围。综合实耗 27.730／29.390 秒，均四次调用。这是已知原刊的局部验收。另在 36,000 字符的隔离预算下，两份 05 成稿均漏掉已取得的操作段，教育候选也缺少部分检验结果。已定位到写作材料选择，相关原句没有进入实际写作请求。 [教育基线](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/education-baseline-report-default/report.md) · [教育候选](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/education-candidate-report-default/report.md) · [05 候选终稿](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/customer-adipose-candidate-report-default/report.md) · [05 窄预算复现](/data1/maxw/astro-dra-artifacts/nature-locator-replay-0wwWQz/customer-adipose-candidate-report/report.md)
+### 2026-12-08 · 原文选段、图谱人数与独立对照
+
+05 反馈第 26 项仍有两个可独立复现的缺口。将已取得的 128,424 字符原刊正文送入安装版写作入口，使用 36,000 字符材料预算时，基线仅给出约 2,800 字符原文。作者给出的腹部切口、脐周针刺活检和空间实验每条件四例，均在保存的全文中，均未出现在当次写作材料里。作者摘要的 70 人和 171,247 个细胞分别出现在读书笔记和成稿，含义是全图谱规模。实验与主单核队列各有自己的分母。 [出版全文](https://doi.org/10.1038/s41586-025-09233-2) · [基线成稿与追踪](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-baseline-report-replay)
+
+冻结来源、DeepSeek V4.1 Flash、写作预算和出版路径，试验在余量中补入方法和结果原段。宽版恢复皮下腹部脂肪、FFPE、各组人数及取样方式，却用主队列和历史注释数据解释 70 人，原文没有给出该等式。限额版恢复部分方法，省略总规模，仍未回答空间标本类型。另用当前定向重读流程从同一份全文挑选带原始偏移的片段。它同时选回皮下脂肪、Xenium、FFPE 和两种取样方式。70 人原句仍在写作请求中，却未被阅读模型摘进笔记，也没有写进终稿。阶段追踪因此能区分原文未传入与原文已传入但成稿遗漏。 [宽版](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-candidate-report-replay) · [限额版](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-candidate-report-capped) · [定向重读](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2/customer-adipose-baseline-report-reread-v2)
+
+独立教育题的限额版和定向重读都恢复了即时差异未达显著、一个月后显著，以及无反馈测试和重复阅读在一个月后的正确对比，同期勘误只更正图 2 的组别标签。独立 AD 对照先排除了与空间论文重叠的预印本，另以 Mathys 的独立原始研究作摘要对照。两种方法都恢复了空间研究六比六、男性、各组年龄、BA10、病理分组和 OCT 制备，保留另一篇的 48 名个体、80,660 个单核与正确引用。 [教育原文](https://doi.org/10.1057/s41599-024-03983-6) · [勘误](https://doi.org/10.1057/s41599-025-05569-2) · [空间原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC11711495/) · [Mathys 书目](https://pubmed.ncbi.nlm.nih.gov/31042697/)
+
+| 固定来源的写作对照 | 基线秒／tokens | 限额版秒／tokens | 定向重读秒／tokens |
+| --- | ---: | ---: | ---: |
+| 05 论文验收 | 5.780／4,279 | 9.215／10,671 | 10.022／31,085 |
+| 教育反馈时机 | 8.800／5,369 | 8.605／10,637 | 16.371／20,763 |
+| AD 两项独立研究 | 9.608／4,753 | 31.360／15,731 | 27.186／33,883 |
+
+用量包括读文和写作，定向重读还包括两次或三次选段。三组对照冻结全文，不含联网发现及写后事实核查。宽版与限额版共用的写作材料回归在基线得到 214 通过、1 预期失败，候选 215 通过。因 05 的新错归或有效内容缺失，撤回补段候选，保留原文、报告、调用回执和补丁。反馈第 26 项仍待用完整原题验证。 [复验材料](/data1/maxw/astro-dra-artifacts/writer-excerpt-coverage-9sH3i2)
