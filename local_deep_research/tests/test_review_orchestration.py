@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from research_verify.evidence_flow import review_claim_groups, supplement, parse_review, apply_review
 from research_verify.generation import format_source_documents
-from research_verify.synthesis_trace import DISABLED
+from research_verify.synthesis_trace import DISABLED, text_digest
 from test_generation_grounding import handler
 
 
@@ -172,3 +172,47 @@ def test_version_candidate_is_reconsidered_after_new_evidence_and_can_resolve(na
     assert model.confirmations==2 and fetch.calls==1
     assert result['content']=='The procedure measures property Q [2].'
     assert not result['evidence_review']['parts'][0]['unresolved']
+
+def test_support_uses_the_claims_own_papers_in_a_shared_batch():
+    claims = {0: {'text': 'Twelve samples were tested [7].', 'source_ids': [7]}}
+    quote = 'Twelve samples were tested.'
+    material = {7: 'Samples. ' + quote, 8: quote}
+    for ids, expected in [([7], True), ([7, 7], True), ([8], False), ([7, 8], False)]:
+        response = {'issues': [{'claim_id': 0, 'status': 'supported',
+                                'located_evidence': [{'source_id': 8, 'quote': quote}],
+                                'evidence_sources': [{'source_id': i, 'quote': quote} for i in ids]}]}
+        issues, checked = parse_review(json.dumps(response), claims, include_checked=True, material=material)
+        assert bool(checked) == expected
+        if expected:
+            assert checked[0]['located_evidence'] == [
+                {'source_id': 7, 'quote': quote, 'source_view_offset': len('Samples. '),
+                 'source_view_sha256': text_digest(material[7])}]
+        else:
+            assert issues[0]['status'] == 'review_support_unverified'
+
+
+def test_review_receipt_keeps_both_sources_when_one_claim_has_separate_supported_rows(native_review_only):
+    report = 'Coast and mountain stations both recorded frost [1][2].'
+    coast = 'Frost occurred at the coastal station.'
+    mountain = 'Frost occurred at the mountain station.'
+    sources = [{'index': 1, 'title': 'Coastal observations', 'abstract': coast},
+               {'index': 2, 'title': 'Mountain observations', 'abstract': mountain}]
+
+    class Model:
+        def invoke(self, prompt):
+            if 'Previous Knowledge:' in prompt:
+                return SimpleNamespace(content=report)
+            assert prompt.startswith('Check these numbered claims')
+            rows = [{'claim_id': 0, 'status': 'supported', 'evidence_source_id': index,
+                     'evidence_quote': quote} for index, quote in [(1, coast), (2, mountain), (1, coast)]]
+            return SimpleNamespace(content=json.dumps({'issues': rows}))
+
+    writer = handler(Model())
+    writer.settings_snapshot = {'general.enable_fact_checking': True}
+    result = writer.analyze_followup('Where was frost observed?', sources, report, 0)
+    assert result['content'] == report
+    checked, = result['evidence_review']['parts'][0]['checked_units']
+    assert checked['snapshot_sha256'] == text_digest(report)
+    assert [(item['source_id'], item['quote']) for item in checked['located_evidence']] == [
+        (1, coast), (2, mountain)]
+    assert result['evidence_grounding']['review']['native_checked_units'] == [checked]

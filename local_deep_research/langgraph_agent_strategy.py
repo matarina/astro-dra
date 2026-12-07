@@ -2578,6 +2578,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                         "parts": [
                             {
                                 "applied_count": len(part.get("applied", [])),
+                                "checked_units": part.get("checked_units", []),
                                 "unresolved": [
                                     {key: issue[key] for key in (
                                         "status", "claim_id", "claim_ids", "group",

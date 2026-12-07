@@ -156,6 +156,9 @@ class ReviewReceipt(GroundingModel):
     failure_reasons: list[str] = Field(default_factory=list)
     reviewed_claim_ids: list[str] = Field(default_factory=list)
     skipped_claim_ids: list[str] = Field(default_factory=list)
+    # Native units can be whole paragraphs or table rows. Their IDs and
+    # snapshot hashes refer to the actual input of the native reviewer.
+    native_checked_units: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class WriterContextReceipt(GroundingModel):

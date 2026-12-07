@@ -197,7 +197,7 @@ def writing_batches(draft, documents, sources, query, budget=SOURCE_CONTEXT_CHAR
 
 
 
-def _review_has_located_evidence(issue, material, cited_ids):
+def _located_review_evidence(issue, material, cited_ids):
     """Bind each supporting excerpt to the cited paper and the visible source text."""
     pairs = []
     for field in ("atom_checks", "evidence_sources"):
@@ -212,11 +212,23 @@ def _review_has_located_evidence(issue, material, cited_ids):
         quotes = issue.get("evidence_quote")
         pairs = [(issue.get("source_id"), quote)
                  for quote in (quotes if isinstance(quotes, list) else [quotes])]
-    return bool(pairs) and all(
-        str(index).isdigit() and (not cited_ids or int(index) in cited_ids)
-        and isinstance(quote, str) and quote.strip() and quote in material.get(int(index), "")
-        for index, quote in pairs
-    )
+    located = {}
+    for index, quote in pairs:
+        if not str(index).isdigit() or not isinstance(quote, str) or not quote.strip():
+            return []
+        index = int(index)
+        if cited_ids and index not in cited_ids:
+            return []
+        view = material.get(index, "")
+        offset = view.find(quote)
+        if offset < 0:
+            return []
+        if (index, quote) not in located:
+            located[index, quote] = {
+                'source_id': index, 'quote': quote, 'source_view_offset': offset,
+                'source_view_sha256': text_digest(view),
+            }
+    return list(located.values())
 
 
 def assertion_evidence(issue, material):
@@ -249,6 +261,7 @@ def parse_review(text, claims=None, *, include_checked=False, material=None):
             'version_update', 'scope_correction', 'insufficient_evidence', 'not_reported',
         ):
             continue
+        issue.pop('located_evidence', None)
         if 'claim_id' in issue and claims is not None:
             claim_id=issue['claim_id']
             if type(claim_id) is not int or claim_id not in claims:continue
@@ -330,9 +343,12 @@ def parse_review(text, claims=None, *, include_checked=False, material=None):
             claim = (claims or {}).get(issue.get('claim_id'), {})
             cited_ids = set(claim.get('source_ids', cited_indices(issue.get('statement', ''))))
             cited_ids.update(cited_indices(claim.get('table_context') or ''))
-            if material is not None and not _review_has_located_evidence(issue, material, cited_ids):
-                issues.append({**issue, 'status': 'review_support_unverified'})
-                continue
+            if material is not None:
+                located = _located_review_evidence(issue, material, cited_ids)
+                if not located:
+                    issues.append({**issue, 'status': 'review_support_unverified'})
+                    continue
+                issue['located_evidence'] = located
             checked.append(issue)
             continue
         issues.append(issue)
@@ -1209,8 +1225,9 @@ def _review_material(documents, query, claims, required_ids, budget, *,
 
 def review_answer(handler, question, answer, documents, sources, trace, register,
                   batch, budget, network_state, call_budget, *, writer_exposure=None,
-                  writer_material=None, eligibility=None, native_enabled=True):
-    kwargs = dict(writer_exposure=writer_exposure, writer_material=writer_material, eligibility=eligibility)
+                  writer_material=None, eligibility=None, native_enabled=True, checked_units=None):
+    kwargs = dict(writer_exposure=writer_exposure, writer_material=writer_material,
+                  eligibility=eligibility, checked_units=checked_units)
     args = (handler, question, answer, documents, sources, trace, register, batch, budget, network_state, call_budget)
     if os.getenv('DRA_REVISION_MODE', 'on_finding') != 'always':
         return _review_answer(*args, **kwargs)
@@ -1239,8 +1256,9 @@ def review_answer(handler, question, answer, documents, sources, trace, register
 
 def _review_answer(handler, question, answer, documents, sources, trace, register,
                    batch, budget, network_state, call_budget, *, writer_exposure=None,
-                   writer_material=None, eligibility=None, revision=None):
+                   writer_material=None, eligibility=None, revision=None, checked_units=None):
     original = answer
+    snapshot_sha256 = text_digest(original)
     atomic_review = bool(getattr(handler, 'task_plan', None))
     get_setting = getattr(handler, 'get_setting', lambda key, default=None: default)
     identity_attributes = bool(get_setting('citation.identity_attribute_review', False))
@@ -1254,7 +1272,7 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
     if exposure_enabled:
         from .material_exposure import review_exposure_context, MAX_CONTEXT_CHARS
         exposure_reserve = MAX_CONTEXT_CHARS
-    trace.record('review_snapshot',{'text':original,'text_sha256':text_digest(original),'batch':batch})
+    trace.record('review_snapshot',{'text':original,'text_sha256':snapshot_sha256,'batch':batch})
     review_budget = min(60_000,budget)
     structure_spans = document_structure_spans(original)
     # Reserve prompt space for the shared structure block instead of allowing
@@ -1317,6 +1335,7 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
     trace.record('review_target_plan',{'groups':len(groups),'units':sum(len(g) for g in groups),
         'uncited_units':sum(not c['source_ids'] for g in groups for c in g.values()),'batch':batch})
     applied_all, unresolved_all, shown = [], [], set()
+    checked_by_id = {}
     def invoke(prompt, **kwargs):
         if call_budget['remaining']<=0:
             raise TimeoutError('Review call budget exhausted')
@@ -1518,6 +1537,22 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                              'claim_id': claim.get('claim_id'), 'status': issues[n]['writer_revision']})
             answer, fixes, pending = confirm_repairs(handler,answer,issues,material,question,trace,invoke=invoke,documents=documents)
             unresolved=merge_pending(unresolved,pending,fixes,checked)
+            if checked_units is not None:
+                round_evidence = {}
+                for item in checked:
+                    claim_id = item.get('claim_id')
+                    if type(claim_id) is int and claim_id in claims:
+                        located = item.get("located_evidence", [])
+                        if located:
+                            # The reviewer can return one row per cited paper for a single claim.
+                            bindings = round_evidence.setdefault(claim_id, [])
+                            bindings.extend(binding for binding in located if binding not in bindings)
+                            located = bindings
+                        checked_by_id[claim_id] = {
+                            **claims[claim_id], "batch": batch, "group": group_no, "round": round_no + 1,
+                            "status": item["status"], "snapshot_sha256": snapshot_sha256,
+                            "located_evidence": located,
+                        }
             if atomic_review:
                 trace.record("assertion_evidence", {
                     "batch": batch, "review_group": group_no, "round": round_no+1,
@@ -1571,6 +1606,8 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                 writer_material, question, trace, documents=documents)
             applied_all.extend(fixes)
             unresolved_all.extend(pending)
+    if checked_units is not None:
+        checked_units.extend(checked_by_id[claim_id] for claim_id in sorted(checked_by_id))
     return answer, documents, applied_all, unresolved_all, shown
 
 
@@ -1724,6 +1761,7 @@ def _build_synthesis_grounding(
             'failure_reasons': sorted({str(item.get('status')) for report in reports
                                        for item in report.get('unresolved', []) if isinstance(item, dict)}),
             'reviewed_claim_ids': [], 'skipped_claim_ids': [],
+            'native_checked_units': [unit for report in reports for unit in report.get('checked_units', [])],
         },
     )
 
@@ -2025,11 +2063,12 @@ Provide the answer with citations. Do not create the bibliography or invent sour
             trace.record('writer_revision_batch_skipped', {'batch': number, 'reason': 'no_draft'})
             raise
         writer_incomplete |= getattr(handler, "_writer_incomplete", False)
-        applied, unresolved = [], []
+        applied, unresolved, checked_units = [], [], []
         if reviewing:
             answer, documents, applied, unresolved, reviewed_ids = review_answer(
                 handler,writer_question,answer,documents,sources,trace,register,number,budget,network_state,call_budget,
-                writer_exposure=writer_exposure, writer_material=material, eligibility=eligibility, native_enabled=checking)
+                writer_exposure=writer_exposure, writer_material=material, eligibility=eligibility,
+                native_enabled=checking, checked_units=checked_units)
             trace.record('grounded_repairs',{'batch':number,'applied':applied,'unresolved':unresolved})
         else:
             trace.record('native_check_skipped',{'reason':'disabled'})
@@ -2041,7 +2080,7 @@ Provide the answer with citations. Do not create the bibliography or invent sour
                 # Different writer batches may have seen different passages.
                 cited_writer_views[index] = None
         answers.append(answer)
-        reports.append({'applied':applied,'unresolved':unresolved})
+        reports.append({'applied':applied,'unresolved':unresolved,'checked_units':checked_units})
         used = set(visible_ids) | (reviewed_ids if checking else set())
         used_documents.extend(d for d in documents if int(d.metadata['index']) in used)
     final = '\n\n'.join(answers)

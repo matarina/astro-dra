@@ -466,9 +466,11 @@ def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monke
     sources = [document]
     collector = SearchResultsCollector(all_links=sources)
     collector._results.append(document)
+    checked = {"claim_id": 3, "batch": 2, "status": "supported", "text": BODY,
+               "snapshot_sha256": sha256((BODY + "\nPrevious wording.").encode()).hexdigest()}
     native = {"parts": [
         {"applied": [], "unresolved": [{"status": "review_unavailable", "group": 1, "claim_ids": [0]}]},
-        {"applied": [{"statement": "A prior wording"}], "unresolved": [
+        {"applied": [{"statement": "A prior wording"}], "checked_units": [checked], "unresolved": [
             {"status": "insufficient_evidence", "claim_id": 4, "reason": "No scoped passage"},
         ]},
     ], "status": "review_incomplete"}
@@ -500,8 +502,8 @@ def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monke
             "status": "review_incomplete",
             "failure_reasons": ["review_unavailable", "insufficient_evidence"],
             "parts": [
-                {"applied_count": 0, "unresolved": native["parts"][0]["unresolved"]},
-                {"applied_count": 1, "unresolved": native["parts"][1]["unresolved"]},
+                {"applied_count": 0, "checked_units": [], "unresolved": native["parts"][0]["unresolved"]},
+                {"applied_count": 1, "checked_units": [checked], "unresolved": native["parts"][1]["unresolved"]},
             ],
             "matches_body_before_formatting": True,
         }
