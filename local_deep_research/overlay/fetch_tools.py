@@ -42,6 +42,7 @@ from research_verify.generation import page_excerpts
 from research_verify.record_identity import bind_record_provenance, make_record_provenance
 from research_verify.semantic_evidence import located_focus_sentences, original_block_for_fragments, sectioned_reader_summary, semantic_passages
 from research_verify.source_identity import canonical_url, identity_fields, identity_provenance, source_kind, url_identifiers
+from research_verify.subtask_research import SubtaskCollector
 
 from local_deep_research.utilities.js_rendering import (
     read_js_rendering_setting as _read_js_rendering_setting,
@@ -878,6 +879,12 @@ def _make_summary_fetch_tool(
                 )
                 return f"NOT RELEVANT (no extractable content at {url})"
 
+            identity = result.get("identity") or {}
+            if isinstance(collector, SubtaskCollector) and result.get("body_version") and identity:
+                # The article is already registered. Save its original passages
+                # while the collection scope is open, before the slower summary.
+                _register_in_collector(collector, url, title, "", evidence=evidence, **identity)
+
             bibliography = result.get("bibliographic_context", "")
             fmt_kwargs = {
                 "focus": focus,
@@ -943,7 +950,7 @@ def _make_summary_fetch_tool(
                 collector, url, title, summary,
                 raw_content=raw_content if body_status != "full_text_unavailable" else None,
                 registered_link=result.get("registered_link"),
-                evidence=[*evidence, *focused], status=body_status, **(result.get("identity") or {}),
+                evidence=[*evidence, *focused], status=body_status, **identity,
             )
             scope = f"Body availability: {body_status}. Passage selection: {selection}."
             if note := result.get("retrieval_note") or result.get("body_version"):

@@ -168,6 +168,38 @@ def test_fetch_registration_keeps_raw_text_not_just_model_summary():
     assert "completeness unconfirmed" in source_material(source)[1]
 
 
+def test_subtask_preserves_selected_article_passages_if_scope_closes_during_summary(monkeypatch):
+    from local_deep_research.advanced_search_system.tools import fetch
+    from research_verify.semantic_evidence import _passage
+    from research_verify.source_collection import subagent_source_scope
+    from research_verify.subtask_research import SubtaskCollector
+
+    c = collector()
+    url = "https://example.org/study"
+    title = "Measurements of radiative temperature"
+    body = "The investigators measured leaf temperature with a thermal camera."
+    identity = {"doi": "10.1000/example"}
+    index = c.find_or_add_result({"title": title, "link": url, "fetched_content": body, **identity})
+    result = dict(status="success", body_status="retrieved_full_text", body_version="archive",
+                  title=title, content=body, identity=identity)
+    passages = [_passage(body, 0, len(body), "Which instrument was used?", "complete_acquired")]
+    monkeypatch.setattr(fetch, "_fetch_raw_content", lambda *args: (result, url, None))
+    monkeypatch.setattr(fetch, "semantic_passages", lambda *args, **kwargs: (passages, "complete_acquired"))
+
+    def summarize(prompt):
+        with c._lock:
+            c._collection_generation += 1
+        return body
+
+    tool = fetch._make_summary_fetch_tool(SubtaskCollector(c), SimpleNamespace(invoke=summarize), None)
+    with subagent_source_scope(c, c._collection_generation, float("inf")):
+        response = tool.invoke({"url": url, "focus": "Which instrument was used?"})
+
+    assert "scope expired" in response
+    assert len(c.results) == 1
+    assert c.find_by_index(index)["_evidence_passages"] == [{**passages[0], "url": url}]
+
+
 def test_repeated_source_is_shown_to_current_agent_and_writer_with_same_id():
     c = collector()
     batch = [{"title": "Study A", "link": "https://example.com/a", "abstract": "Original evidence."}]
