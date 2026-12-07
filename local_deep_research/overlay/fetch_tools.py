@@ -420,8 +420,9 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
                         and bind_record_provenance(record, identity_fields(record), receipt)["status"] == "confirmed"):
                     if not record.get("record_provenance"):
                         updated["record_provenance"] = receipt
-                    if not record.get("journal") and (journal := article.get("journal")):
-                        updated["journal"] = journal
+                    for field in ("journal", "pubdate", "epubdate"):
+                        if not record.get(field) and (value := article.get(field)):
+                            updated[field] = value
             updated.update(
                 fetched_content=article["body"],
                 _body_url=article["url"],

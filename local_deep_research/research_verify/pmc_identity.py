@@ -5,6 +5,7 @@ import json
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 from .retrieval import xml_text
+from .textutil import publication_date_bounds
 
 
 def academic_url_ids(url):
@@ -182,6 +183,40 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
         journal = root.find("{*}front/{*}journal-meta/{*}journal-title-group/{*}journal-title")
         if journal is not None and (value := xml_text(journal).strip()):
             metadata["journal"] = " ".join(value.split())
+        dates = {"pubdate": set(), "epubdate": set(), "collection": set()}
+        for published in meta.findall("{*}pub-date"):
+            legacy = published.get("pub-type", "")
+            event = published.get("date-type")
+            if event not in (None, "pub", "epub", "ppub"):
+                continue
+            if event is None and legacy not in {"epub", "ppub", "epub-ppub", "collection"}:
+                continue
+            value = published.get("iso-8601-date", "").strip()
+            if not value:
+                year, month, day = (published.findtext(f"{{*}}{part}", "").strip()
+                                    for part in ("year", "month", "day"))
+                if not year or (day and not month):
+                    continue
+                value = "-".join([year, *(part.zfill(2) for part in (month, day) if part)])
+            if (not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", value)
+                    or not publication_date_bounds({"pubdate": value})):
+                continue
+            if legacy == "collection":
+                dates["collection"].add(value)
+            elif (legacy in {"epub", "epub-ppub"} or event == "epub"
+                  or published.get("publication-format") in {"electronic", "epub"}):
+                dates["epubdate"].add(value)
+            else:
+                dates["pubdate"].add(value)
+        if len(dates["epubdate"]) == 1:
+            metadata["epubdate"], = dates["epubdate"]
+        if len(dates["pubdate"]) == 1:
+            metadata["pubdate"], = dates["pubdate"]
+        elif not dates["pubdate"]:
+            if "epubdate" in metadata:
+                metadata["pubdate"] = metadata["epubdate"]
+            elif not dates["epubdate"] and len(dates["collection"]) == 1:
+                metadata["pubdate"], = dates["collection"]
         if attachments := _archive_supplements(root, meta, record.get("pmcid")):
             metadata["archive_supplements"] = attachments
     abstracts = [e for e in meta if local(e) == "abstract"]

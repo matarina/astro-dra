@@ -291,7 +291,8 @@ class EvidenceFetcher:
                     receipt = make_record_provenance(
                         "pmc_efetch" if engine == "pubmed" else "pmc_fulltext",
                         {**metadata["identifiers"], "title": metadata.get("title"),
-                         "journal": metadata.get("journal"), "article_type": metadata.get("article_type")},
+                         "journal": metadata.get("journal"), "article_type": metadata.get("article_type"),
+                         **{key: metadata[key] for key in ("pubdate", "epubdate") if key in metadata}},
                     )
                     return {"url": url, "body": text[:500_000], "status": "retrieved_full_text",
                             "pmcid": pmcid, "version": "archive", **metadata, "record_provenance": receipt,

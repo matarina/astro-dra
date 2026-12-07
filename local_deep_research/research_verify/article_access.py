@@ -54,8 +54,9 @@ def _store_body(source, article):
                 and bind_record_provenance(source, identity_fields(source), receipt)["status"] == "confirmed"):
             if not source.get("record_provenance"):
                 source["record_provenance"] = receipt
-            if not source.get("journal") and (journal := article.get("journal")):
-                source["journal"] = journal
+            for field in ("journal", "pubdate", "epubdate"):
+                if not source.get(field) and (value := article.get(field)):
+                    source[field] = value
     source.update(
         fetched_content=article["body"], _body_url=article["url"],
         _body_acquisition=article["status"], _body_pmcid=article.get("pmcid"),

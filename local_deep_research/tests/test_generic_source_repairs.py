@@ -386,7 +386,8 @@ def test_repository_pdf_uses_its_own_record_and_keeps_its_source_index(monkeypat
 
 @pytest.mark.parametrize("matching_title", [True, False])
 @pytest.mark.parametrize("route", ["explicit", "registration"])
-def test_pmc_journal_and_type_survive_article_fetch(monkeypatch, matching_title, route):
+@pytest.mark.parametrize("registered_date", [None, "2025-02-08"])
+def test_pmc_bibliographic_metadata_survives_article_fetch(monkeypatch, matching_title, route, registered_date):
     from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
     from research_verify.evidence_fetch import EvidenceFetcher
     from research_verify.registration_access import RegistrationAccess
@@ -401,12 +402,18 @@ def test_pmc_journal_and_type_survive_article_fetch(monkeypatch, matching_title,
         <article-id pub-id-type="pmid">123</article-id><article-id pub-id-type="pmc">456</article-id>
         <article-id pub-id-type="doi">{doi}</article-id>
         <title-group><article-title>{title}</article-title></title-group>
+        <pub-date date-type="pub" publication-format="print"><year>2025</year><month>2</month></pub-date>
+        <pub-date pub-type="epub" iso-8601-date="2024-12-19"><year>2024</year></pub-date>
+        <pub-date date-type="accepted" iso-8601-date="2024-12-10"><year>2024</year></pub-date>
+        <history><date date-type="received" iso-8601-date="2024-09-08"><year>2024</year></date></history>
         </article-meta></front><body><p>Observed values.</p></body></article>"""
     monkeypatch.setattr(EvidenceFetcher, "permit", lambda *args, **kwargs: None)
     monkeypatch.setattr(EvidenceFetcher, "read", lambda *args, **kwargs: xml)
     sources = collector()
     source = {"link": url, "pmcid": "PMC456", "doi": doi,
               "title": title if matching_title else "A different paper"}
+    if registered_date:
+        source["pubdate"] = registered_date
     if route == "explicit":
         index = sources.find_or_add_result(source)
         assert "Observed values." in build_fetch_tool("full", sources).invoke({"url": url})
@@ -422,10 +429,13 @@ def test_pmc_journal_and_type_survive_article_fetch(monkeypatch, matching_title,
     assert "Observed values." in result["fetched_content"]
     if matching_title:
         assert result["journal"] == "Field Methods"
+        assert result["pubdate"] == (registered_date or "2025-02")
+        assert result["epubdate"] == "2024-12-19"
         assert result["identity_status"] == "confirmed"
         assert result["document_type"] == "research_article"
     else:
         assert not result.get("journal") and not result.get("record_provenance")
+        assert result.get("pubdate") == registered_date and not result.get("epubdate")
 
 
 @pytest.mark.parametrize(("codes", "expected"), [

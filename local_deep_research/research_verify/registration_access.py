@@ -91,6 +91,10 @@ class RegistrationAccess:
                             additions = {key: value for key, value in acquired_ids.items() if not source.get(key)}
                             if shared and not source.get("title") and (title := result.get("title")):
                                 additions["title"] = title
+                            if shared:
+                                for field in ("pubdate", "epubdate"):
+                                    if not source.get(field) and (value := result.get(field)):
+                                        additions[field] = value
                             if result.get("record_provenance") and not source.get("record_provenance"):
                                 metadata = {
                                     "title": source.get("title") or result.get("title"),
