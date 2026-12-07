@@ -1976,6 +1976,7 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
             continue
         visible_ids = source_ids(material)
         reading_notes = ''
+        recovered_ids = []
         if handler.get_setting('citation.enable_source_reading',True):
             from .source_reading import NOTE_BUDGET, extend_writer_coverage, read_source_notes, render_reading_notes
             notes = read_source_notes(question,material,visible_texts(material),
@@ -1987,12 +1988,17 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                 # independent of this switch.
                 include_roles=bool(handler.get_setting('citation.enable_source_reading_roles', False)))
             reading_notes = render_reading_notes(notes)
-            material, added = extend_writer_coverage(
-                material, documents, selections, user_request, min(budget // 8, NOTE_BUDGET - len(reading_notes)),
+            recovery_notes = reading_notes
+            if len(reading_notes) >= NOTE_BUDGET and any(
+                    receipt.get("screened_ids_omitted_for_budget") for receipt in selections):
+                recovery_notes = render_reading_notes(notes, grouped=True)
+            material, recovered_ids = extend_writer_coverage(
+                material, documents, selections, user_request, min(budget // 8, NOTE_BUDGET - len(recovery_notes)),
                 lambda p: handler._invoke_text(p, trace=trace, stage='source_selection'), trace,
             )
-            if added:
-                reading_scope.extend(material.views[index] for index in added)
+            if recovered_ids:
+                reading_notes = recovery_notes
+                reading_scope.extend(material.views[index] for index in recovered_ids)
                 visible_ids = source_ids(material)
         eligibility_instruction = ""
         if verify_eligibility:
@@ -2055,6 +2061,18 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                 trace.record("writer_eligibility_evidence", {"batch": number, "quotes": qualifying_quotes})
                 material = carry_eligibility_quotes(material, qualifying_quotes)
                 reading_scope = [material.views[int(view["index"])] for view in reading_scope]
+            # Recovered papers join after source reading, so carry their
+            # located criterion quotes alongside the existing reading notes.
+            for index in recovered_ids:
+                if index not in confirmed:
+                    continue
+                for assessment in eligibility[index]["criteria"].values():
+                    quote = assessment.get("quote")
+                    if not quote or assessment["status"] != "supported" or quote not in material.views[index]["text"]:
+                        continue
+                    note = f"\n\nSource [{index}] original passage:\n{quote}"
+                    if len(material) + len(reading_notes) + len(note) <= budget + NOTE_BUDGET:
+                        reading_notes += note
         writer_context_receipts.append({
             'batch': number,
             'input_mode': 'draft_and_sources',

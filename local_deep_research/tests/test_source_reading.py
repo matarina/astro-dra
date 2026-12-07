@@ -97,6 +97,71 @@ def test_source_notes_keep_loss_and_the_factors_own_action_as_distinct_originals
     assert rendered.index("Quoted subject: Factor Q") < rendered.index("Quoted subject: Loss of factor Q")
 
 
+def test_reading_note_groups_keep_original_quotes_bound_to_their_sources():
+    from research_verify.source_reading import build_reading_notes, render_reading_notes
+
+    p = payload()
+    other = "Factor Q was not measured after discharge."
+    p["readings"].append({"source_id": 29, "observations": [
+        {"quote": other, "subject_quote": "Factor Q", "state_quote": ""}],
+        "reported_limits": [other]})
+    rendered = render_reading_notes(build_reading_notes(json.dumps(p), {17: TEXT, 29: other}), grouped=True)
+
+    _, first_source = rendered.split("Source [17] observations:")
+    source_17, source_29 = first_source.split("Source [29] observations:")
+    assert "Loss of factor Q caused damage." in source_17
+    assert "Factor Q itself maintained balance." in source_17
+    assert "Quoted state: Loss" in source_17
+    assert "(not selected)" not in source_17
+    assert other not in source_17 and other in source_29
+    assert f"Source [29] author-reported limit:\n{other}" in source_29
+
+
+def test_writer_receives_located_quotes_for_recovered_source(monkeypatch):
+    from research_verify import evidence_flow, generation, source_reading, task_eligibility, task_evidence
+
+    observations = [{"subject_quote": "Rain gauges", "state_quote": "",
+                     "quote": f"Rain gauges recorded daily precipitation in week {week}."}
+                    for week in range(1, 35)]
+    text = " ".join(item["quote"] for item in observations)
+    readings = source_reading.build_reading_notes(json.dumps({
+        "readings": [{"source_id": 17, "observations": observations}],
+    }), {17: text})
+    proof = "The station measured precipitation with a weighing rain gauge."
+    budget = len(source_reading.render_reading_notes(readings))
+    original_format = generation.format_source_documents
+
+    def omit_second_source(documents, *args, selection_receipts, **kwargs):
+        selection_receipts.append({"screened_ids_omitted_for_budget": [29]})
+        return original_format(documents[:1], *args, **kwargs)
+
+    monkeypatch.setattr(generation, "format_source_documents", omit_second_source)
+    monkeypatch.setattr(source_reading, "NOTE_BUDGET", budget)
+    monkeypatch.setattr(source_reading, "read_source_notes", lambda *args, **kwargs: readings)
+    monkeypatch.setattr(evidence_flow, "resolve_source_identities", lambda *args, **kwargs: None)
+    monkeypatch.setattr(evidence_flow, "resolve_versions", lambda *args, **kwargs: None)
+    monkeypatch.setattr(task_evidence, "plan_evidence_gaps", lambda *args, **kwargs: None)
+    eligible = {"status": "confirmed", "reasons": [], "criteria": {1: {
+        "status": "supported", "quote": proof, "source_block_start": 0}}}
+    def assess(handler, plan, documents, sources, trace, candidate_ids, **kwargs):
+        return {29: eligible} if 29 in candidate_ids else {}
+
+    monkeypatch.setattr(task_eligibility, "assess_eligibility", assess)
+    prompts = []
+    model = SimpleNamespace(invoke=lambda prompt: prompts.append(prompt) or SimpleNamespace(
+        content="The station measured precipitation [29]."))
+    writer = handler(model)
+    writer.task_plan = {"eligibility": [{"criterion": "Measured precipitation", "user_quote": "precipitation"}]}
+    writer.settings_snapshot = {"citation.enable_source_reading": True}
+    writer.analyze_followup("Summarize the precipitation studies.", [
+        {"index": 17, "abstract": text}, {"index": 29, "abstract": proof},
+    ], "", 0)
+
+    prompt, = prompts
+    assert f"Source [29] original passage:\n{proof}" in prompt
+    assert observations[0]["quote"] in prompt and observations[-1]["quote"] in prompt
+
+
 @pytest.mark.parametrize("edit", ["invented_quote", "wrong_subject", "inferred_state", "unknown_source", "boolean_source"])
 def test_unlocatable_or_cross_subject_notes_never_reach_the_writer_as_originals(edit):
     from research_verify.source_reading import build_reading_notes

@@ -165,13 +165,14 @@ def build_reading_notes(content, texts, *, max_chars=NOTE_BUDGET, include_roles=
             "semantic_verification": "not_performed"}
 
 
-def render_reading_notes(notes):
+def render_reading_notes(notes, *, grouped=False):
+    limit_note = "Keep author-reported limits within their quoted scope. " if grouped else ""
     lines = ["SOURCE READING NOTES (original quotations; not a semantic verification).",
              "Selections identify subjects and states within supplied text. Keep observations with "
              "different subjects/states separate. Consult the original source context for meaning. "
              "This selection is not exhaustive; missing notes never establish absent findings. "
              "A treatment effect does not establish whether other outcomes were reported. "
-             "Do not copy internal labels into the report."]
+             f"{limit_note}Do not copy internal labels into the report."]
     if notes.get("claim_units"):
         lines.append("ATTRIBUTION PLAN (candidate bookkeeping; not a support verdict). "
                      "Each claim unit is an unverified writing plan bound to the exact quotes below; "
@@ -191,18 +192,30 @@ def render_reading_notes(notes):
     for index, values in subjects.items():
         ordered = sorted(values, key=lambda x: (len(x), x))
         if any(a != b and a.casefold() in b.casefold() for a in ordered for b in ordered):
-            lines.append(f"Source [{index}] distinct quoted subject groups: " + " | ".join(ordered) +
-                         ". These subject phrases are not interchangeable. Keep each action attached "
-                         "to its own quoted subject; do not assign one group's action to another.")
+            summary = f"Source [{index}] distinct quoted subject groups: " + " | ".join(ordered)
+            if not grouped:
+                summary += (". These subject phrases are not interchangeable. Keep each action attached "
+                            "to its own quoted subject; do not assign one group's action to another.")
+            lines.append(summary)
+    previous_source = None
     for entry in sorted(notes["observations"], key=lambda e: (e["source_id"], len(e["subject_quote"]), e["subject_quote"], e["start"])):
+        if grouped and entry["source_id"] != previous_source:
+            previous_source = entry["source_id"]
+            lines.append(f"Source [{previous_source}] observations:")
+        source_line = "" if grouped else f"Source [{entry['source_id']}]\n"
+        state = entry["state_quote"]
+        state_line = f"Quoted state: {state or '(not selected)'}\n" if state or not grouped else ""
         role_line = (f"Evidence role: {entry['evidence_role']} (audit coordinate only; not a scientific classifier)\n"
                      if entry.get("evidence_role") else "")
-        lines.append(f"Source [{entry['source_id']}]\nQuoted subject: {entry['subject_quote']}\n"
-                     f"Quoted state: {entry['state_quote'] or '(not selected)'}\n"
-                     f"{role_line}Original observation:\n{entry['quote']}")
+        label = "Quote" if grouped else "Original observation"
+        lines.append(f"{source_line}Quoted subject: {entry['subject_quote']}\n"
+                     f"{state_line}{role_line}{label}:\n{entry['quote']}")
     for entry in notes["reported_limits"]:
-        lines.append(f"Source [{entry['source_id']}] author statement selected for limitations:\n{entry['quote']}\n"
-                     "Use only what this statement actually establishes; do not infer a different absence.")
+        if grouped:
+            lines.append(f"Source [{entry['source_id']}] author-reported limit:\n{entry['quote']}")
+        else:
+            lines.append(f"Source [{entry['source_id']}] author statement selected for limitations:\n{entry['quote']}\n"
+                         "Use only what this statement actually establishes; do not infer a different absence.")
     if not notes["observations"] and not notes["reported_limits"] and not notes.get("claim_units"):
         lines.append("No located reading notes; use the supplied original source material directly.")
     return "\n\n".join(lines)
