@@ -684,9 +684,9 @@ class EvidenceFetcher:
                                       "status": "retrieved_publisher_preview", "version": version, "pmcid": pmcid}
                 self.events.append({"url": final_url, "status": "publisher_backmatter_only"})
                 text = ""
+            if abstract and not self.archive_abstract:
+                self.archive_abstract = {"text": abstract, "url": final_url}
             if not text and (abstract or links):
-                if abstract and not self.archive_abstract:
-                    self.archive_abstract = {"text": abstract, "url": final_url}
                 sibling = sciencedirect_view(final_url)
                 for link in [sibling, *links]:
                     if link:

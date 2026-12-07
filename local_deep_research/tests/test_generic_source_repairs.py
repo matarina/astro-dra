@@ -743,6 +743,37 @@ def test_url_only_nature_read_binds_the_landing_pages_own_doi(redirected):
         assert paragraph in article["body"]
 
 
+def test_acquired_publisher_body_preserves_its_marked_abstract(monkeypatch):
+    from research_verify.article_access import prepare_article_access
+    from research_verify.evidence_fetch import EvidenceFetcher
+
+    url = "https://www.nature.com/articles/palcomms20146"
+    doi = "10.1057/palcomms.2014.6"
+    abstract = "The authors report overall results from twelve independently measured sites."
+    methods = "The authors describe how the field measurements were obtained and recorded. " * 12
+
+    class Replay(EvidenceFetcher):
+        def read(self, requested_url, **options):
+            assert requested_url == url
+            self.final_url = url
+            return f"""<html><head><link rel="canonical" href="{url}">
+            <meta name="citation_title" content="Article record">
+            <meta name="citation_doi" content="{doi}"></head>
+            <body><article><section data-title="Abstract"><h2>Abstract</h2><p>{abstract}</p></section>
+            <section data-title="Methods"><h2>Methods</h2><p>{methods}</p></section>
+            </article></body></html>"""
+
+    monkeypatch.setattr("research_verify.article_access.EvidenceFetcher", Replay)
+    source = {"index": "1", "link": url}
+    prepare_article_access([source], {}, SimpleNamespace(record=lambda *_: None))
+
+    assert source["doi"] == doi
+    assert methods.strip() in source["fetched_content"]
+    assert abstract in source["abstract"]
+    assert "field measurements" not in source["abstract"]
+    assert source["_abstract_url"] == url
+
+
 def test_fetch_reuses_existing_article_and_keeps_acquired_text():
     c = collector()
     hits = [{'title': 'Study', 'doi': '10.1038/s41467-024-54715-y', 'pmid': '12345',

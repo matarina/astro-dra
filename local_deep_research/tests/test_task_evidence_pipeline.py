@@ -179,10 +179,11 @@ def test_reread_planner_sees_later_candidates_within_its_budget(monkeypatch):
     "- Reading intervention: 26 pupils.\n- Comparison group: 20 pupils [7].",
     "| Reading intervention | Comparison group |\n|---|---|\n| 26 pupils | 20 pupils [7] |",
 ])
-def test_independent_education_study_checks_work_across_report_formats(report):
+@pytest.mark.parametrize("verdict", ["supported", "contradiction"])
+def test_independent_education_study_checks_work_across_report_formats(report, verdict):
     quote = "The reading intervention enrolled 26 pupils."
     claim = {"text": report, "source_ids": [7]}
-    response = {"issues": [{"claim_id": 1, "status": "supported", "source_id": 7,
+    response = {"issues": [{"claim_id": 1, "status": verdict, "source_id": 7,
                             "evidence_quote": quote, "atom_checks": [
         {"assertion": "26 pupils", "attribute": "quantity", "claim_value": 26,
          "source_id": 7, "result": "supported", "evidence_quote": quote},
@@ -191,6 +192,7 @@ def test_independent_education_study_checks_work_across_report_formats(report):
     ]}]}
     issues, checked = parse_review(json.dumps(response), {1: claim}, include_checked=True, material={7: quote})
     assert issues[0]["status"] == "insufficient_evidence" and not checked
+    assert issues[0]["reviewer_status"] == verdict
     assert [atom["result"] for atom in issues[0]["atom_checks"]] == ["supported", "not_reported"]
 
     plan = {"questions": [{"question": "How many pupils enrolled in each group?"},

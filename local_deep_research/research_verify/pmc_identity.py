@@ -574,7 +574,7 @@ def publisher_preview_text(page):
 
 
 def publisher_html_view(page, url):
-    """Distinguish an explicitly marked abstract view from its full-text target."""
+    """Return the article body, separately identified abstract, and full-text links."""
     from bs4 import BeautifulSoup
     from urllib.parse import urljoin, urlsplit
 
@@ -594,22 +594,27 @@ def publisher_html_view(page, url):
                 links.append(target)
         return "", portal.get_text(" ", strip=True), links
     preview = document.select_one(".abstract-view")
+    article = document.find("article") or document.find("main")
+    abstract_selector = ('.abstract, #abstract, [itemprop="abstract"], [role="doc-abstract"], '
+                         'section[data-title="Abstract" i], [class*="author-abstract"]')
+    abstract = (preview or article or document).select_one(abstract_selector)
+    summary = publisher_article_text(str(abstract)) if abstract else ""
+    meta = document.select_one('meta[name="citation_abstract"][content]')
+    if len(summary) < 100 and meta is not None:
+        summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
     body = ""
     if full is not None:
         for section in full.select(".ref-list, .references, nav, footer"):
             section.decompose()
         body = publisher_article_text(str(full))
         if len(body) >= 400:
-            return body, "", []
+            return body, summary, []
         # A subscription landing page leaves only section labels in its full
         # view stub; what it does expose is the summary.
         node = document.select_one('[class*="author-abstract"], [class*="abstract"]')
-        meta = document.select_one('meta[name="citation_abstract"][content]')
-        summary = node.get_text(" ", strip=True) if node is not None else ""
-        if len(summary) < 100 and meta is not None:
-            summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
+        if not summary and node is not None:
+            summary = node.get_text(" ", strip=True)
         return ("" if summary else body), (summary or body), []
-    article = document.find("article") or document.find("main")
     if article is None and document.select_one('[itemprop="articleBody"]') is None:
         # A repository index can identify the paper and offer a separate PDF
         # while its own paragraphs contain only file controls and a license.
@@ -621,12 +626,9 @@ def publisher_html_view(page, url):
                 and canonical_url(url) and canonical_url(urljoin(url, abstract_url["content"])) == canonical_url(url)
                 and document.select_one('meta[name="citation_pdf_url"][content]')):
             return "", dc_abstract["content"].strip(), []
-    abstract_selector = ('.abstract, #abstract, [itemprop="abstract"], [role="doc-abstract"], '
-                         '[class*="author-abstract"]')
-    abstract = (preview or article or document).select_one(abstract_selector)
     if preview is None:
         if abstract is None or article is None:
-            return publisher_article_text(page), "", []
+            return publisher_article_text(page), summary, []
         # A structured abstract can contain its own Methods and Results headings.
         # Check the remaining article for content only after detaching it.
         abstract.extract()
@@ -636,7 +638,7 @@ def publisher_html_view(page, url):
         # article text is worth preferring over the summary.
         if (any(element.get_text(" ", strip=True) for element in article.select("p, table, figcaption"))
                 and len(publisher_article_text(str(article))) >= 600):
-            return publisher_article_text(page), "", []
+            return publisher_article_text(page), summary, []
 
     links = []
     for node in document.select('meta[name="citation_fulltext_html_url"], a[data-trigger="full-text"]'):
@@ -645,10 +647,6 @@ def publisher_html_view(page, url):
             target = urljoin(url, href)
             if urlsplit(target).scheme == "https" and target != url and target not in links:
                 links.append(target)
-    summary = publisher_article_text(str(abstract)) if abstract else ""
-    meta = document.select_one('meta[name="citation_abstract"][content]')
-    if len(summary) < 100 and meta is not None:
-        summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
     # Without a summary the stub's own text is all this view has.
     return ("" if summary else body), (summary or body), links
 

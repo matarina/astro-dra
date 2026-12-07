@@ -288,7 +288,9 @@ def parse_review(text, claims=None, *, include_checked=False, material=None):
             issue={**issue,'evidence_quote':[a.get('evidence_quote') for a in conflicts]+overall}
             if issue.get('status') in {'correct','supported'}:
                 issue={**issue,'reviewer_status':issue['status'],'status':'contradiction'}
-        elif gaps and issue.get('status') in {'correct','supported'}:
+        elif gaps and issue.get('status') in {'correct','supported','contradiction'}:
+            # Missing evidence in the supplied view warrants rereading. A
+            # contradictory aggregate label cannot turn those gaps into refutation.
             issue={**issue,'reviewer_status':issue['status'],'status':'insufficient_evidence'}
         if material is not None and issue.get("status") in {"correct", "supported"} and isinstance(atoms, list):
             checkable = [a for a in atoms if isinstance(a, dict) and a.get("assertion")
