@@ -213,6 +213,7 @@ def source_material(source: dict) -> tuple[str, str]:
 
 
 SOURCE_CONTEXT_CHARS = 200_000
+_EXCERPT_BOUNDARY = "\n\n[... source excerpt boundary ...]\n\n"
 SOURCE_SELECTION_BATCH_CHARS = 50_000
 
 
@@ -259,7 +260,7 @@ def page_excerpts(text: str, query: str, budget: int = 18_000, *, compound_terms
         overlap_chars=min(200, window_chars - 1), compound_terms=compound_terms,
         exclude_reference_tail=False,
     )
-    return "\n\n[... source excerpt boundary ...]\n\n".join(p.text for p in windows)
+    return _EXCERPT_BOUNDARY.join(p.text for p in windows)
 
 
 def _budgeted_passages(passages, budget):
@@ -342,9 +343,21 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
             extra = text.replace(abstract, "", 1).strip()
             text = abstract
             if extra:
-                text += "\n\nADDITIONAL ACQUIRED TEXT (selected excerpts):\n" + page_excerpts(
-                    extra, source_query, 6000,
-                    compound_terms=compound_terms)
+                excerpts = page_excerpts(extra, source_query, 6000, compound_terms=compound_terms)
+                remaining = body_excerpt_budget - len(abstract) - len(excerpts)
+                if remaining > 0 and (claim_query := meta.get('_review_claim_query')):
+                    # Spend only the remaining review allowance on table context,
+                    # preserving the already selected abstracts and excerpts.
+                    from .evidence_selection import _TABLE_HEADER
+                    from .semantic_evidence import PASSAGE_BUDGET
+                    focused = page_excerpts(extra, claim_query, min(PASSAGE_BUDGET, remaining),
+                                            compound_terms=compound_terms)
+                    for window in focused.split(_EXCERPT_BOUNDARY):
+                        if (_TABLE_HEADER.search(window) and window not in excerpts
+                                and len(window) + len(_EXCERPT_BOUNDARY) <= remaining):
+                            excerpts += _EXCERPT_BOUNDARY + window
+                            remaining -= len(window) + len(_EXCERPT_BOUNDARY)
+                text += "\n\nADDITIONAL ACQUIRED TEXT (selected excerpts):\n" + excerpts
             scope = "; complete supplied abstract" + ("; additional excerpts" if extra else "")
             view_kind = "abstract_with_excerpts" if extra else "abstract_only"
         elif str(meta.get("evidence_type", "")).startswith("abstract"):

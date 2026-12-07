@@ -22,6 +22,9 @@ from typing import Any, Callable, Sequence
 _REFERENCES = re.compile(
     r"(?im)^\s*(?:#{1,6}\s*)?(?:references|bibliography|参考文献)\s*:?\s*$"
 )
+_TABLE_HEADER = re.compile(
+    r"(?m)^[ \t]*\|[^\r\n]+\|[ \t]*\r?\n[ \t]*\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*(?=\r?$)"
+)
 
 
 @dataclass(frozen=True)
@@ -48,10 +51,14 @@ def _terms(text: str, *, compound_terms: bool = False) -> set[str]:
 
 
 def _paragraphs(text: str, end: int):
-    boundaries = [0]
-    boundaries.extend(m.end() for m in re.finditer(r"\n\s*\n", text[:end]))
-    finishes = [m.start() for m in re.finditer(r"\n\s*\n", text[:end])] + [end]
-    for begin, finish in zip(boundaries, finishes):
+    breaks = [(m.start(), m.end()) for m in re.finditer(r"\n\s*\n", text[:end])]
+    # Acquired articles can render consecutive tables without blank lines.
+    # Start each header in its own window without changing any source bytes.
+    breaks.extend((m.start(), m.start()) for m in _TABLE_HEADER.finditer(text, 0, end))
+    start = 0
+    for finish, next_start in sorted(breaks) + [(end, end)]:
+        begin = start
+        start = next_start
         while begin < finish and text[begin].isspace():
             begin += 1
         while finish > begin and text[finish - 1].isspace():

@@ -31,6 +31,20 @@ def test_html_table_preserves_rows_columns_and_spanned_labels():
     assert '| System A | Probe |' in text and '| System A | Poly(A) |' in text
 
 
+def test_evidence_windows_preserve_headers_of_consecutive_article_tables():
+    from research_verify.evidence_selection import select_context_windows
+
+    text = html_text(
+        '<table><tr><th>Site</th><th>Wind</th></tr><tr><td>North</td><td>8</td></tr></table>'
+        '<table><tr><th>Site</th><th>Pressure</th></tr><tr><td>South</td><td>1020</td></tr></table>'
+    )
+    window, = select_context_windows(text, 'South pressure', window_chars=65,
+                                     max_windows=1, overlap_chars=0)
+
+    assert window.text == '| Site | Pressure |\n| --- | --- |\n| South | 1020 |'
+    assert window.text == text[window.start:window.end]
+
+
 def test_markup_excludes_script_data_and_keeps_unclosed_table_cells():
     text=html_text('<script>Unrelated false assay definition.</script><style>css</style><table><tr><td>Assay Q</td><td>Measured RNA')
     assert 'false assay' not in text and '| Assay Q | Measured RNA |' in text

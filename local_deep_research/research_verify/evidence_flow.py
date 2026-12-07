@@ -1155,15 +1155,25 @@ def _review_material(documents, query, claims, required_ids, budget, *,
                      source_scoped_question=None, compound_terms=False, writer_material=None):
     from .generation import EvidenceBudgetExceeded, SourceMaterial, format_source_documents
 
-    direct = [doc for doc in documents if int(doc.metadata['index']) in required_ids]
+    claim_queries = {}
+    for claim in claims.values():
+        for index in claim['source_ids']:
+            claim_queries.setdefault(index, []).append(claim['text'])
+    direct = []
+    for doc in documents:
+        index = int(doc.metadata['index'])
+        if index not in required_ids:
+            continue
+        if texts := claim_queries.get(index):
+            doc = SimpleNamespace(page_content=doc.page_content,
+                                  metadata={**doc.metadata, '_review_claim_query': '\n'.join(texts)})
+        direct.append(doc)
     # Only explicit claim/source associations supply retrieval hints. Do not
     # infer semantic attribution, borrow adjacent citations or assign sources.
     source_queries = None
     if source_scoped_question is not None:
         source_queries = {
-            int(doc.metadata['index']): source_scoped_question + '\n' + '\n'.join(
-                claim['text'] for claim in claims.values()
-                if int(doc.metadata['index']) in claim['source_ids'])
+            int(doc.metadata['index']): source_scoped_question + '\n' + doc.metadata.get('_review_claim_query', '')
             for doc in direct
         }
     try:
