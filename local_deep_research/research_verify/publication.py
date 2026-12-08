@@ -271,8 +271,6 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
         next_index += 1
     if _schema_version in {"2.8", "2.9", "2.10"}:
         for published in selected:
-            if len(published.original_indices) < 2:
-                continue
             originals = {index: collector.find_by_index(index) for index in published.original_indices}
             manuscript_urls = {
                 index: url for index, source in originals.items()

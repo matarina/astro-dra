@@ -31,6 +31,28 @@ def published(model=None):
     return publish_report(BODY, [source()], model)
 
 
+def test_publication_retains_accepted_copy_for_a_single_bibliographic_source():
+    from local_deep_research.text_optimization import CitationFormatter, CitationMode
+    from local_deep_research.web.services.research_service import _compact_citations
+
+    registered = "https://doi.org/10.1234/test"
+    manuscript = "https://repository.example.edu/item/paper.pdf"
+    records = [{**source(7), "_body_url": manuscript, "_body_version": "acceptedVersion",
+                "fetched_content": "Accepted manuscript methods."}]
+    draft = "The published study used the reported method [7].\n\n## Sources\n"
+    result = publish_report(draft, records, cfg=VerifyConfig(enable_citation_qc=False))
+    assert len(result.sources) == 1 and result.sources[0].url == registered
+    assert f"[[1]]({manuscript})" in result.content
+    assert f"Cited copy: {manuscript}" in result.content
+    assert validate_publication(result.content, result.metadata()) == result
+
+    formatted, saved = _compact_citations(
+        draft.partition("\n\n")[0], records, CitationFormatter(mode=CitationMode.NUMBER_HYPERLINKS)
+    )
+    assert formatted == f"The published study used the reported method [[1]]({manuscript})."
+    assert saved[0]["link"] == registered and saved[0]["original_urls"] == {"7": manuscript}
+
+
 @pytest.mark.parametrize("first", [7, 9])
 def test_publication_groups_accepted_manuscript_without_replacing_cited_copy(first):
     registered = "https://doi.org/10.1234/test"

@@ -444,8 +444,6 @@ def _compact_citations(
             next_index += 1
 
     for entry in selected:
-        if len(entry["original_indices"]) < 2:
-            continue
         originals = {index: lookup.find_by_index(int(index)) for index in entry["original_indices"]}
         manuscript_urls = {
             index: url for index, source in originals.items()
