@@ -1365,10 +1365,26 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
                                  'status': 'resolved', 'identifiers': found, 'provider': 'pubmed'})
         if matched:
             resolved_sources = reconcile_identities(resolved_sources)
+    preprint_receipts = {
+        row['doi']: row['record_provenance'] for row in resolved_sources
+        if row.get('doi') and (row.get('record_provenance') or {}).get('record_state') == 'preprint'
+        and row['identity_provenance'].get('record_state') == 'preprint'
+    }
     for source,resolved in zip(sources,resolved_sources):
         source.update({k:v for k,v in identity_fields(resolved).items() if not source.get(k)})
         if resolved.get('record_provenance'):
             source.setdefault('record_provenance', resolved['record_provenance'])
+        # Generic archive metadata can lack the version-specific IDs that the
+        # reconciled source now carries. Reuse a preprint receipt only if all
+        # of this locator's IDs and its supplied title bind to that receipt.
+        receipt = preprint_receipts.get(source.get('doi'))
+        if receipt and identity_provenance(source)['status'] == 'candidate':
+            proof = identity_provenance({**source, 'record_provenance': receipt})
+            if proof.get('record_state') == 'preprint':
+                source['record_provenance'] = receipt
+                if trace:
+                    trace.record('source_identity_bridge', {'source_index': source['index'],
+                                 'status': 'preprint_receipt_bound', 'identifiers': proof['identifiers']})
 
 
 def resolve_versions(sources, fetcher, *, register=None, trace=None):

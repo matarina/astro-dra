@@ -107,6 +107,34 @@ def test_pubmed_locator_bridges_only_the_exact_doi_without_importing_evidence():
     assert [row.original_indices for row in report.sources] == [[1, 2], [3], [4]]
 
 
+def test_archive_mirror_gets_verified_preprint_status_at_writer_handoff():
+    from research_verify.evidence_fetch import from_epmc, resolve_source_identities
+    from research_verify.record_identity import make_record_provenance
+    from research_verify.source_identity import classify_source
+
+    name = 'Observations on a measurement method'
+    pubmed = make_record_provenance('pubmed_efetch', {
+        'uid': '11', 'doi': '10.1234/preprint', 'title': name, 'pubtype': ['Journal Article', 'Preprint'],
+        'articleids': [{'idtype': 'pmc', 'value': 'PMC22'}],
+    })
+    archive = from_epmc({'source': 'PMC', 'id': 'PMC22', 'title': name,
+                         'pubTypeList': {'pubType': ['research-article', 'Journal Article']}})
+    sources = [
+        {'index': 1, 'link': 'https://pubmed.ncbi.nlm.nih.gov/11/', 'title': name,
+         'record_provenance': pubmed, 'abstract': 'Indexed abstract.'},
+        {**archive, 'index': 2, 'content': 'Archive material.'},
+        {'index': 3, 'link': 'https://doi.org/10.1234/final', 'title': name},
+        {**archive, 'index': 4, 'title': 'A different article title'},
+    ]
+    resolve_source_identities(sources, SimpleNamespace(), required_ids=set())
+    original, mirror, final, conflict = map(classify_source, sources)
+    assert original['publication_status'] == mirror['publication_status'] == 'preprint'
+    assert mirror['document_type'] == 'preprint' and mirror['record_provenance'] == pubmed
+    assert mirror['content'] == 'Archive material.' and mirror['link'] == archive['link']
+    assert final['publication_status'] == 'unverified' and final['doi'] == '10.1234/final'
+    assert conflict['identity_status'] == 'conflict' and conflict['record_provenance'] != pubmed
+
+
 def test_matched_archive_returns_only_the_articles_own_identifiers():
     from research_verify.pmc_identity import article_text
 
