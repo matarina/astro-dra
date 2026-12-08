@@ -41,6 +41,32 @@ def test_encoded_content_length_does_not_replace_the_streaming_size_check():
     assert fetch.read_bytes("https://example.org/attachment.txt", limit=4) == b"data"
 
 
+def test_open_locations_resolves_legacy_handle_links_over_https(monkeypatch):
+    import json
+    from research_verify.article_routes import open_locations
+
+    doi = "10.1000/field"
+    record = {"doi": "https://doi.org/" + doi, "locations": [
+        {"is_oa": True, "version": "publishedVersion",
+         "landing_page_url": "http://hdl.handle.net/20.1000/field"},
+        {"is_oa": True, "version": "acceptedVersion",
+         "pdf_url": "https://repository.example.org/accepted.pdf"},
+        {"is_oa": False, "version": "publishedVersion",
+         "landing_page_url": "http://hdl.handle.net/20.1000/closed"},
+        {"is_oa": True, "version": "publishedVersion",
+         "landing_page_url": "http://hdl.handle.net.example.org/20.1000/field"},
+        {"is_oa": True, "version": "publishedVersion",
+         "landing_page_url": "http://repository.example.org/items/field"},
+    ]}
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+    client = SimpleNamespace(read=lambda *args, **kwargs: json.dumps(record))
+
+    assert list(open_locations(client, doi)) == [
+        ("https://hdl.handle.net/20.1000/field", "publishedVersion", False),
+        ("https://repository.example.org/accepted.pdf", "acceptedVersion", True),
+    ]
+
+
 @pytest.mark.parametrize("destination", ["bib23", "bib24", None])
 def test_pdf_keeps_linked_reference_digits_separate(destination):
     from io import BytesIO

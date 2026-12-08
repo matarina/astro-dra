@@ -127,7 +127,15 @@ def open_locations(client, doi):
                     "landing_page_url",
                 ):
                     url = row.get(field)
-                    if url and urlsplit(url).scheme == "https":
+                    if not url:
+                        continue
+                    location = urlsplit(url)
+                    if location.scheme == "http" and location.netloc.casefold() == "hdl.handle.net":
+                        # Older catalogue records still use the Handle resolver's
+                        # HTTP address. Resolve the same handle through CNRI's HTTPS endpoint.
+                        location = location._replace(scheme="https")
+                        url = location.geturl()
+                    if location.scheme == "https":
                         yield url, version, field in ("url_for_pdf", "pdf_url")
         except (OSError, ValueError):
             continue
