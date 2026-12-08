@@ -23,10 +23,10 @@
 
 | 编号 | 原稿裁决 | 目前验收状态 |
 | --- | --- | --- |
-| 09 | 确认不符阈值。原稿详述 IF 4.0 的候选，该论文有正式题录。 | 现已实测按显式过滤判定，仍缺该篇入池时的终稿对照。 [期刊](https://link.springer.com/journal/10142) |
-| 10 | 确认不符阈值。PNAS 的 9.5 由固定年值目录和大学期刊页交叉核对。 | 当前主结果排除行为需在该文真正入池时验收。 [大学期刊题录](https://portalcientifico.urjc.es/en/ipublic/source/6282) |
-| 11 | 确认不符阈值。Pathology International 的 IF 为 1.9。 | 原候选的详细展开已定位，欠同篇进入当前报告的回归。 [期刊](https://www.wiley.com/en-gb/pathology-international-p-14401827) |
-| 12 | 确认不符阈值。Oncology Research 的 IF 为 4.6。 | 原候选的详细展开已定位，欠同篇进入当前报告的回归。 [期刊](https://www.techscience.com/journal/or) |
+| 09 | 确认不符阈值。原稿详述 IF 4.0 的候选，该论文有正式题录。 | 历史同题成稿已核实在主清单排除同一篇（PMID 42986356，2025 JIF 4.0）。独立无 IF 条件题仍保留该论文的验证队列。 [作者原刊](https://link.springer.com/article/10.1007/s10142-026-02088-4) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:19) |
+| 10 | 确认不符阈值。PNAS 的 9.5 由固定年值目录和大学期刊页交叉核对。 | 历史同题成稿已排除 PMID 42896059。另在严格 IF > 10 的固定回放中，实际查值为 9.5 且未通过，PNAS 未进入合格表。 [作者记录](https://pubmed.ncbi.nlm.nih.gov/42896059/) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:20) |
+| 11 | 确认不符阈值。Pathology International 的 IF 为 1.9。 | 实际原题与改写均在排除区列出 PMID 42844915。改写的初次和最终资格均判 2025 JIF 1.9 未达阈值。 [作者原刊](https://onlinelibrary.wiley.com/doi/10.1111/pin.70184) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:21) |
+| 12 | 确认不符阈值。Oncology Research 的 IF 为 4.6。 | 同题实际写作收到 PMID 42500567 的 2025 JIF 4.6 和未通过回执，终稿明确排除。另一自然成稿复现排除。 [作者记录](https://pubmed.ncbi.nlm.nih.gov/42500567/) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:25) |
 | 13 | 成立。原稿只称摘要未交代，作者补表区分 scRNA-seq 19／10／14、Xenium 30／7／29。 | 固定来源的写作能恢复两组数字，部分三轮原题仍未召回。自然检索和样本数的完整交付未稳定。 [原刊](https://doi.org/10.1016/j.cell.2026.09.012) · [回放](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/tree/docs/development-progress.md:841) |
 | 14 | 成立。遗漏 Xenium 24 份男性标本，把 SeekSpace 7 男／3 女写成全男性。 | 有真实稿写对两项，改写有一次仍漏 Xenium 24 份与 286,651 个细胞。 [原文及补表](https://pmc.ncbi.nlm.nih.gov/articles/PMC13614381/) · [回放](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/tree/docs/development-progress.md:835) |
 
@@ -60,7 +60,7 @@
 | 28 | 部分成立。eLife 正式版本为 2026。2025 对应审阅预印本或相关引用版本。 | 后续实际报告正确列出 eLife 和正式版链接。正式年月进入写作材料，成稿仍需验收版本日期的显示。 [作者记录](https://pubmed.ncbi.nlm.nih.gov/42065925/) · [版本核查](/data1/maxw/proj/astro-dra/docs/client-feedback-xenium-audit-20261130.md:14) |
 | 29 | 成立。SAGE 是平台，原刊是 Cancer Biomarkers；结直肠癌属于多癌种验证。 | 两份原题稿保留多癌种，16 次通用改写未引此文。指定该文的另一次写作仍把脱钙范围扩大到 AML 和 MM，已给核实参考稿。 [写作回执](/data1/maxw/astro-dra-artifacts/draft-owner-20261209/pane-06-study-scope.md) · [核实参考稿](/data1/maxw/astro-dra-artifacts/scope-eligibility-20261209/yeung-reviewed/report.md) |
 | 30 | 成立。SITC 832 是会议摘要，原稿未标明。 | 指定两篇文献的真实稿已将它标为摘要。通用原题自然召回后的标记仍待验。 [会议原文](https://doi.org/10.1136/jitc-2024-SITC2024.0832) · [实际成稿](/data1/maxw/astro-dra-artifacts/registered-journal-issue-dwcmaEKy/c450dfa8/output/report.md) |
-| 31 | 成立。六组是同文记录。另一组为同一软件的两份资料。 | 部分同文别名已通过发布回放。ResearchGate 自动取得同篇 DOI 仍未覆盖。原 PDF 的 Space-map 使用错引文，现有证据指向原始绑定。 [逐组核查](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/pane-06-next.md) |
+| 31 | 成立。六组是同文记录。另一组为同一软件的两份资料。 | Cell Reports 原文与大学仓储镜像已在安装版回放合并，保留原号到同一正式引文的映射。ResearchGate 的同篇 DOI 已人工核实，运行环境直取仍返回 403。 后续同题稿的 Space-map 错链已在写作前的草稿里出现。 [原稿回放与映射](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/after/client-06-receipt.json) · [逐组核查](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/pane-06-next.md) |
 | 32 | 部分成立。论文书目混入博客、软件文档、厂商页及有正式刊版的仓储稿。部分条目已明示文类。 | 文类已可分别标识。实际稿仍出现把来源记录数当独立研究数的错误。 [成稿核查](/data1/maxw/astro-dra-artifacts/study-count-scope-20261208/pane-audit.md) |
 | 33 | 部分成立。规模判断见于作者对当时数据集的评价，原报告缺归因和时间。 | 原文依据已定位。同原题自然成稿仍待核实是否保留作者和时间限定。 [原刊](https://www.sciencedirect.com/science/article/pii/S2211124724015808) · [原句核查](/data1/maxw/proj/astro-dra/docs/client-feedback-xenium-audit-20261130.md:18) |
-| 34 | 成立。Xenium 复核包含三类癌。原句把该子集与整套 Visium 的规模连写。 | 需要在同一稿核对 10 类癌的 Visium 与三类癌的 Xenium 两个范围。 [原刊](https://www.sciencedirect.com/science/article/pii/S2211124724015808) · [原句核查](/data1/maxw/proj/astro-dra/docs/client-feedback-xenium-audit-20261130.md:18) |
+| 34 | 成立。Xenium 复核包含三类癌。原句把该子集与整套 Visium 的规模连写。 | 固定原刊的两次写作均区分 10 类癌的 Visium 队列与三类癌的 Xenium 验证。自然检索的完整成稿仍待核。 [合并后真实写作](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/after/sibai-synthesis/report.md:7) · [原刊](https://www.sciencedirect.com/science/article/pii/S2211124724015808) · [原句核查](/data1/maxw/proj/astro-dra/docs/client-feedback-xenium-audit-20261130.md:18) |

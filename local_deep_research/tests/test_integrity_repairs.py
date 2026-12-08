@@ -723,6 +723,36 @@ def test_web_article_retains_publisher_metadata_on_both_routes(direct):
     assert identity_provenance(source)["status"] != "confirmed"
 
 
+@pytest.mark.parametrize("variant", ["article", "conflicting_doi", "other_namespace", "body_only"])
+def test_web_retains_unambiguous_repository_citation_metadata(monkeypatch, variant):
+    from research_verify.evidence_fetch import EvidenceFetcher
+    from research_verify.source_identity import identity_provenance
+
+    doi = "10.1234/field-survey"
+    title = "Wetland survey"
+    tags = (f'<meta name="bepress_citation_title" content="{title}">'
+            f'<meta name="bepress_citation_doi" content="https://doi.org/{doi}">'
+            '<meta name="bepress_citation_date" content="2025">')
+    if variant == "conflicting_doi":
+        tags += '<meta name="bepress_citation_doi" content="10.1234/other">'
+    if variant == "other_namespace":
+        tags += '<meta name="citation_doi" content="10.1234/other">'
+    header, body = ("", tags) if variant == "body_only" else (tags, "")
+    html = f"<html><head><title>Repository</title>{header}</head><body>{body}<p>Article record.</p></body></html>"
+    fetcher = EvidenceFetcher(get=True, allow_browser=False)
+    monkeypatch.setattr(fetcher, "read_bytes", lambda *args, **kwargs: html.encode())
+
+    source, = fetcher.web("", url="https://example.org/repository/item")
+    if variant == "article":
+        assert source["title"] == title
+        assert source["doi"] == doi
+    else:
+        assert source["title"] == "Repository"
+        assert "doi" not in source
+    assert "pubdate" not in source
+    assert identity_provenance(source)["status"] != "confirmed"
+
+
 @pytest.mark.parametrize(("variant", "expected"), [
     ("exact", "confirmed"), ("missing_tag", "pending"), ("conflicting_tags", "pending"),
     ("different_canonical", "pending"), ("different_doi", "pending"), ("redirected", "pending"),

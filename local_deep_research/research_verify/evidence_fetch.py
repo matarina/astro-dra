@@ -1146,7 +1146,7 @@ class EvidenceFetcher:
                         if observed_access_barrier(html) in {'human_verification', 'cookie_required'}:
                             raise ValueError('Access barrier')
                         text = html_text(html)
-                        head = BeautifulSoup(html, 'html.parser', parse_only=SoupStrainer(['title', 'meta', 'link']))
+                        head = BeautifulSoup(html, 'html.parser', parse_only=SoupStrainer(['head', 'title', 'meta', 'link']))
                         # Publishers may follow the original title with a translated title.
                         titles = [html_text(node['content']).strip()
                                   for node in head.select('meta[name="citation_title"][content]')]
@@ -1179,6 +1179,22 @@ class EvidenceFetcher:
                                            if n.get_text(' ', strip=True).startswith('DOI:')]
                                 if len(doi_row) == 1 and doi_row[0]:
                                     metadata['doi'] = doi_row[0]
+                        elif head.head is not None and not head.head.select_one('meta[name="citation_doi"][content]'):
+                            # Digital Commons uses its own citation namespace.
+                            # Keep the explicit identifiers for the existing
+                            # registry check, without turning repository dates
+                            # or collection names into publication metadata.
+                            titles = {html_text(node['content']).strip() for node in head.head.select(
+                                'meta[name="bepress_citation_title"][content]')}
+                            dois = {extract_doi(node['content']) for node in head.head.select(
+                                'meta[name="bepress_citation_doi"][content]')}
+                            if len(titles) == len(dois) == 1:
+                                repository_title, = titles
+                                repository_doi, = dois
+                                if repository_title and repository_doi:
+                                    title = repository_title
+                                    title_from_article = True
+                                    metadata['doi'] = repository_doi
                         if value := metadata.get('doi'):
                             doi = extract_doi(value)
                             requested_doi = url_identifiers(link, declared_doi=doi).get('doi')
