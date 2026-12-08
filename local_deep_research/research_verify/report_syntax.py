@@ -8,6 +8,8 @@ import re
 
 from markdown_it import MarkdownIt
 
+from .textutil import extract_doi
+
 
 BIBLIOGRAPHY_LABELS = {"sources", "references", "bibliography", "citations", "参考文献", "文献列表", "引用文献"}
 NUMERIC_LABEL = re.compile(r"(?<!\[)(?:\[\[([0-9]+(?:\s*,\s*[0-9]+)*)\]\]|\[([0-9]+(?:\s*,\s*[0-9]+)*)\]|【([0-9]+(?:\s*,\s*[0-9]+)*)】)(?!\])")
@@ -300,13 +302,46 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_m
     return grouped
 
 
+_REFERENCE_TABLE_HEADER = re.compile(
+    r"^[ \t]*\|[ \t]*(id|source id|reference id|文献编号|来源编号)[ \t]*\|"
+    r"[ \t]*(?:bibliographic information|bibliographic details|reference|文献信息|书目信息|题录)[ \t]*\|",
+    re.I,
+)
+_REFERENCE_TABLE_ROW = re.compile(r"^[ \t]*\|[ \t]*([1-9][0-9]*)[ \t]*\|((?:\\[^\r\n]|[^|\\\r\n])*)\|")
+_REFERENCE_TABLE_IDENTIFIERS = re.compile(r"\b(PMID|DOI)\s*[:：]?\s*([^\s;；,，]+)", re.I)
+
+
 def citation_spans(report, *, require_entries=False, expand_ranges=True, expand_mixed=True,
-                   wrapped_url_citations="enclosing", fullwidth_brackets=True, include_table_headers=False):
+                   wrapped_url_citations="enclosing", fullwidth_brackets=True, include_table_headers=False,
+                   table_source_identities=None):
     blocks, _, env = layout(report, include_env=True, require_entries=require_entries,
                             fullwidth_brackets=fullwidth_brackets, include_table_headers=include_table_headers)
-    return [Citation(block.start+c.start, block.start+c.end, c.indices)
-            for block in blocks for c in citations_in(
-                report[block.start:block.end], env, extended=require_entries,
-                expand_ranges=expand_ranges, expand_mixed=expand_mixed,
-                wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets,
-            )]
+    result = []
+    for block in blocks:
+        text = report[block.start:block.end]
+        spans = citations_in(
+            text, env, extended=require_entries,
+            expand_ranges=expand_ranges, expand_mixed=expand_mixed,
+            wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets,
+        )
+        if (table_source_identities and block.kind == "table_candidate"
+                and (header := _REFERENCE_TABLE_HEADER.match(block.context))
+                and (row := _REFERENCE_TABLE_ROW.match(text))):
+            # A bare ID is labeled only when this row's own bibliographic
+            # cell contains the same explicit citation and matching identifiers.
+            explicit = {i for c in spans if row.start(2) <= c.start < c.end <= row.end(2)
+                        for i in c.indices}
+            if len(explicit) == 1:
+                index, = explicit
+                identity = table_source_identities.get(index) or {}
+                fields = _REFERENCE_TABLE_IDENTIFIERS.findall(row[2])
+                declared = [(key.lower(), extract_doi(value) if key.lower() == "doi"
+                             else value.rstrip(".);")) for key, value in fields]
+                # A generic ID column also needs both identifier types.
+                if (row[1] == str(index) and declared
+                        and (header[1].casefold() != "id" or len({key for key, _ in declared}) == 2)
+                        and all(value and value.casefold() == str(identity.get(key) or "").casefold()
+                                for key, value in declared)):
+                    spans.insert(0, Citation(row.start(1), row.end(1), (index,)))
+        result.extend(Citation(block.start+c.start, block.start+c.end, c.indices) for c in spans)
+    return result

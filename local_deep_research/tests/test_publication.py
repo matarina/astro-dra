@@ -585,3 +585,47 @@ def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monke
             ],
             "matches_body_before_formatting": True,
         }
+
+
+@pytest.mark.parametrize(
+    "header, details, confirmed, linked",
+    [
+        ("ID | 文献信息", "PMID 12345678; DOI 10.1234/test [7]", True, True),
+        ("Source ID | Bibliographic information", "A \\| B. PMID: 12345678 [7]", True, True),
+        ("No. | Bibliographic information", "PMID 12345678 [7]", True, False),
+        ("ID | Specimen", "PMID 12345678 [7]", True, False),
+        ("ID | Reference", "PMID 12345678 [3]", True, False),
+        ("ID | Reference", "PMID 12345678 [7, 3]", True, False),
+        ("ID | Reference", "PMID 12345678; DOI 10.9999/other [7]", True, False),
+        ("ID | Reference", "PMID 12345678 [7]", True, False),
+        ("Source ID | Reference", "Paper title [7]", True, False),
+        ("ID | Reference", "PMID 12345678 [7]", False, False),
+    ],
+)
+def test_table_reference_id_requires_a_bound_same_cell_citation(header, details, confirmed, linked):
+    from local_deep_research.text_optimization import CitationFormatter, CitationMode
+    from local_deep_research.web.services.research_service import _compact_citations
+    from research_verify.publication import _publish_report
+    from research_verify.record_identity import make_record_provenance
+
+    paper = {**source(), "pmid": "12345678"}
+    if confirmed:
+        paper["record_provenance"] = make_record_provenance("pubmed", {
+            "uid": paper["pmid"], "doi": paper["doi"], "title": paper["title"],
+        })
+    records = [{"index": 3, "title": "Earlier study", "link": "https://example.org/study"}, paper]
+    body = f"Earlier study [3].\n\n| {header} | Samples |\n| --- | --- | --- |\n| 7 | {details} | 7 |"
+    cfg = VerifyConfig(enable_citation_qc=False)
+    previous = _publish_report(body, records, cfg=cfg, _schema_version="2.10")
+    result = publish_report(body, records, cfg=cfg)
+    compacted, saved = _compact_citations(body, records, CitationFormatter(mode=CitationMode.NUMBER_HYPERLINKS))
+
+    expected = previous.content.replace("| 7 |", f"| [[2]]({paper['link']}) |", 1) if linked else previous.content
+    assert result.content == expected
+    row_id = next(line for line in compacted.splitlines() if line.startswith("|") and line.endswith("| 7 |"))
+    assert row_id.split("|", 2)[1].strip() == (f"[[2]]({paper['link']})" if linked else "7")
+    assert result.report_body == previous.report_body == body
+    assert result.sources == previous.sources
+    assert [item["link"] for item in saved] == [item.url for item in result.sources]
+    assert validate_publication(previous.content, previous.metadata()) == previous
+    assert validate_publication(result.content, result.metadata()) == result

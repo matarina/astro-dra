@@ -51,7 +51,7 @@ class PublishedSource(BaseModel):
     contradiction_status: str = "unknown"
 
 class Publication(BaseModel):
-    schema_version: Literal["1.0", "2.0", "2.1", "2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10"] = "2.10"
+    schema_version: Literal["1.0", "2.0", "2.1", "2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"] = "2.11"
     status: Literal["unverified", "traceability_checked", "partial", "withheld"]
     content: str
     content_sha256: str
@@ -211,19 +211,19 @@ def publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConfi
         return result
 
 
-def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConfig | None=None, *, _schema_version="2.10",
+def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConfig | None=None, *, _schema_version="2.11",
                     research_spec=None, writer_context=None, pending_findings=None,
                     proposed_changes=None) -> Publication:
     """Number/link citations and optionally audit; no semantic rewriting or QC gate."""
     from .source_identity import reconcile_identities
     collector = SourceCollector(reconcile_identities(sources, publisher_ids=lambda s: source_piis(s, s["identity_provenance"])))
     selected, warnings, identities = [], [], {}
-    modern = _schema_version in {"2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10"}
-    syntax = dict(expand_ranges=_schema_version in {"2.3", "2.6", "2.7", "2.8", "2.9", "2.10"},
-                  wrapped_url_citations=("enclosing" if _schema_version in {"2.8", "2.9", "2.10"} else _schema_version in {"2.6", "2.7"}),
-                  expand_mixed=_schema_version in {"2.7", "2.8", "2.9", "2.10"},
-                  fullwidth_brackets=_schema_version in {"2.9", "2.10"},
-                  include_table_headers=_schema_version == "2.10")
+    modern = _schema_version in {"2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"}
+    syntax = dict(expand_ranges=_schema_version in {"2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"},
+                  wrapped_url_citations=("enclosing" if _schema_version in {"2.8", "2.9", "2.10", "2.11"} else _schema_version in {"2.6", "2.7"}),
+                  expand_mixed=_schema_version in {"2.7", "2.8", "2.9", "2.10", "2.11"},
+                  fullwidth_brackets=_schema_version in {"2.9", "2.10", "2.11"},
+                  include_table_headers=_schema_version in {"2.10", "2.11"})
     order = cited_indices(draft, **syntax) if modern else legacy_cited_indices(draft)
     missing = {index for index in order if collector.find_by_index(index) is None}
     cited = set(order) - missing
@@ -269,7 +269,7 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
         selected.append(published)
         identities[group] = published
         next_index += 1
-    if _schema_version in {"2.8", "2.9", "2.10"}:
+    if _schema_version in {"2.8", "2.9", "2.10", "2.11"}:
         for published in selected:
             originals = {index: collector.find_by_index(index) for index in published.original_indices}
             manuscript_urls = {
@@ -303,7 +303,7 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
     except Exception:
         audit_status = "unavailable"
         warnings.append("citation_audit_error")
-    content = (render_report_current(draft, selected, **syntax)
+    content = (render_report_current(draft, selected, **syntax, number_table_source_ids=_schema_version == "2.11")
                if modern else render_report(draft, selected))
     grounding = build_evidence_grounding(draft, list(collector.sources.values()), checks=checks,
                                          research_spec=research_spec,
@@ -363,7 +363,7 @@ def validate_publication(content: str, metadata: dict | None) -> Publication:
         EvidenceGroundingV1.model_validate(publication.evidence_grounding)
     if content!=publication.content or digest(content)!=publication.content_sha256:
         raise ValueError("publication_content_mismatch")
-    if publication.schema_version in {"2.0", "2.1", "2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10"}:
+    if publication.schema_version in {"2.0", "2.1", "2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"}:
         if publication.status != "unverified" or publication.revision is not None or publication.verified_body:
             raise ValueError("advisory_publication_state_mismatch")
         indices = [source.index for source in publication.sources]
@@ -371,12 +371,12 @@ def validate_publication(content: str, metadata: dict | None) -> Publication:
             raise ValueError("duplicate_source_index")
         cited = {int(n) for m in CITE_RE.finditer(publication.report_body)
                  for n in re.split(r"\s*,\s*", m.group(1))}
-        modern = publication.schema_version in {"2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10"}
-        syntax = dict(expand_ranges=publication.schema_version in {"2.3", "2.6", "2.7", "2.8", "2.9", "2.10"},
-                      wrapped_url_citations=("enclosing" if publication.schema_version in {"2.8", "2.9", "2.10"} else publication.schema_version in {"2.6", "2.7"}),
-                      expand_mixed=publication.schema_version in {"2.7", "2.8", "2.9", "2.10"},
-                      fullwidth_brackets=publication.schema_version in {"2.9", "2.10"},
-                      include_table_headers=publication.schema_version == "2.10")
+        modern = publication.schema_version in {"2.2", "2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"}
+        syntax = dict(expand_ranges=publication.schema_version in {"2.3", "2.6", "2.7", "2.8", "2.9", "2.10", "2.11"},
+                      wrapped_url_citations=("enclosing" if publication.schema_version in {"2.8", "2.9", "2.10", "2.11"} else publication.schema_version in {"2.6", "2.7"}),
+                      expand_mixed=publication.schema_version in {"2.7", "2.8", "2.9", "2.10", "2.11"},
+                      fullwidth_brackets=publication.schema_version in {"2.9", "2.10", "2.11"},
+                      include_table_headers=publication.schema_version in {"2.10", "2.11"})
         if modern or publication.schema_version == "2.1":
             cited = set(cited_indices(publication.report_body, **syntax)
                         if modern else legacy_cited_indices(publication.report_body))
@@ -392,7 +392,8 @@ def validate_publication(content: str, metadata: dict | None) -> Publication:
                     or any(not url or url != safe_url(url) for url in source.original_urls.values())):
                 raise ValueError("publication_source_version_url_invalid")
         if modern:
-            rendered = render_report_current(publication.report_body, publication.sources, **syntax)
+            rendered = render_report_current(publication.report_body, publication.sources, **syntax,
+                                             number_table_source_ids=publication.schema_version == "2.11")
         else:
             renderer = render_report if publication.schema_version == "2.1" else _render_report_v2
             rendered = renderer(publication.report_body, publication.sources)

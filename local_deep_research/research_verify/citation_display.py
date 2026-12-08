@@ -119,12 +119,16 @@ def render_report(body: str, sources) -> str:
 
 def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixed=True,
                           wrapped_url_citations="enclosing", fullwidth_brackets=True,
-                          include_table_headers=False) -> str:
+                          include_table_headers=False, number_table_source_ids=False) -> str:
     """2.2 citation formatting preserves code, destinations and original prose."""
     mapped = {old: source for source in sources for old in source.original_indices}
+    table_identities = {
+        index: source.identity_provenance.get("identifiers")
+        for index, source in mapped.items() if source.identity_status == "confirmed"
+    } if number_table_source_ids else None
     spans = citation_spans(body, expand_ranges=expand_ranges, expand_mixed=expand_mixed,
                            wrapped_url_citations=wrapped_url_citations, fullwidth_brackets=fullwidth_brackets,
-                           include_table_headers=include_table_headers)
+                           include_table_headers=include_table_headers, table_source_identities=table_identities)
     for citation in reversed(spans):
         if not any(i in mapped for i in citation.indices):
             continue  # Retain the literal unresolved label/link; never guess.
