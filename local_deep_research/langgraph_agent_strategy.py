@@ -2582,6 +2582,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                                 "unresolved": [
                                     {key: issue[key] for key in (
                                         "status", "claim_id", "claim_ids", "group",
+                                        "batch", "unreviewed_groups", "snapshot_sha256",
                                         "source_id", "statement", "reason",
                                     ) if key in issue}
                                     for issue in part.get("unresolved", [])

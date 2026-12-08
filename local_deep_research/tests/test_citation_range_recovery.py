@@ -6,7 +6,7 @@ from local_deep_research.citation_handlers.standard_citation_handler import Stan
 from research_verify.citation_display import cited_indices, render_report_current
 from research_verify.evidence_flow import review_answer
 from research_verify.generation import ModelOutputTruncated
-from research_verify.synthesis_trace import DISABLED
+from research_verify.synthesis_trace import DISABLED, text_digest
 from research_verify.task_evidence import task_coverage
 
 
@@ -81,6 +81,31 @@ def test_truncated_native_check_splits_only_pending_claims(limit, expected):
     assert trace.batches == [[0,1], [0], [1]][:limit]
     assert [r['status'] for r in result[3]] == expected
     assert budget['remaining'] == 0
+
+
+def test_review_budget_receipt_identifies_groups_never_dispatched():
+    dispatched = []
+
+    class Trace:
+        def record(self, stage, data):
+            if stage == 'native_check_request':
+                dispatched.append(data['claim_ids'])
+
+    class Model:
+        def invoke(self, prompt):
+            issues = [{'claim_id': cid, 'status': 'report_context'} for cid in dispatched[-1]]
+            return message(json.dumps({'issues': issues}), 'stop')
+
+    answer = '\n\n'.join(f'The afternoon observation came from station {n}.' for n in range(17))
+    handler = StandardCitationHandler(Model())
+    result = review_answer(handler, 'question', answer, [], [], Trace(), None, 2, 60000, {}, {'remaining': 1})
+
+    assert dispatched == [list(range(8))]
+    assert result[0] == answer
+    assert result[3] == [{
+        'status': 'review_budget_exhausted', 'batch': 2, 'group': 2, 'unreviewed_groups': 2,
+        'snapshot_sha256': text_digest(answer), 'claim_ids': list(range(8, 17)),
+    }]
 
 
 def test_coverage_recovers_from_length_without_accepting_partial_json():

@@ -1461,7 +1461,12 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
     previous_revisions = {}
     for group_no, claims in enumerate(groups,1):
         if call_budget['remaining']<=0:
-            unresolved_all.append({'status':'review_budget_exhausted','unreviewed_groups':len(groups)-group_no+1})
+            remaining_groups = groups[group_no - 1:]
+            unresolved_all.append({
+                'status': 'review_budget_exhausted', 'batch': batch, 'group': group_no,
+                'unreviewed_groups': len(remaining_groups), 'snapshot_sha256': snapshot_sha256,
+                'claim_ids': [claim_id for group in remaining_groups for claim_id in group],
+            })
             break
         section='\n'.join(c['text'] for c in claims.values())
         needed = required_sources(section,sources)
@@ -1573,7 +1578,8 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                 part = {key: claims[key] for key in ids}
                 part_text = '\n'.join(c['text'] for c in part.values())
                 if call_budget['remaining'] <= 0:
-                    unresolved.append({'status': 'review_budget_exhausted', 'group': group_no,
+                    unresolved.append({'status': 'review_budget_exhausted', 'batch': batch, 'group': group_no,
+                                       'snapshot_sha256': snapshot_sha256,
                                        'claim_ids': ids + [i for rest, _ in parts for i in rest]})
                     break
                 if part_prompt is None:

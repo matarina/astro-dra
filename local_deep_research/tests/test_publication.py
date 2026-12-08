@@ -547,14 +547,15 @@ def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monke
     checked = {"claim_id": 3, "batch": 2, "status": "supported", "text": BODY,
                "snapshot_sha256": sha256((BODY + "\nPrevious wording.").encode()).hexdigest()}
     native = {"parts": [
-        {"applied": [], "unresolved": [{"status": "review_unavailable", "group": 1, "claim_ids": [0]}]},
+        {"applied": [], "unresolved": [{"status": "review_budget_exhausted", "batch": 1, "group": 2,
+            "claim_ids": [8, 9], "unreviewed_groups": 1, "snapshot_sha256": sha256(BODY.encode()).hexdigest()}]},
         {"applied": [{"statement": "A prior wording"}], "checked_units": [checked], "unresolved": [
             {"status": "insufficient_evidence", "claim_id": 4, "reason": "No scoped passage"},
         ]},
     ], "status": "review_incomplete"}
     writer = SimpleNamespace(analyze_followup=lambda *_, **__: {
         "content": BODY, "evidence_review": native,
-        "evidence_grounding": {"review": {"failure_reasons": ["review_unavailable", "insufficient_evidence"]}},
+        "evidence_grounding": {"review": {"failure_reasons": ["review_budget_exhausted", "insufficient_evidence"]}},
     })
     state = SimpleNamespace(
         collector=collector, all_links_of_system=sources, citation_handler=writer,
@@ -578,7 +579,7 @@ def test_quick_report_preserves_native_review_receipt_with_its_body(stale, monke
             "synthesis_body_sha256": sha256(BODY.encode()).hexdigest(),
             "claim_id_scope": "synthesis_review_batch",
             "status": "review_incomplete",
-            "failure_reasons": ["review_unavailable", "insufficient_evidence"],
+            "failure_reasons": ["review_budget_exhausted", "insufficient_evidence"],
             "parts": [
                 {"applied_count": 0, "checked_units": [], "unresolved": native["parts"][0]["unresolved"]},
                 {"applied_count": 1, "checked_units": [checked], "unresolved": native["parts"][1]["unresolved"]},
