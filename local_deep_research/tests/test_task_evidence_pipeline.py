@@ -166,6 +166,70 @@ def test_large_single_worksheet_goes_directly_to_passage_selection(monkeypatch):
     assert status == "partial"
 
 
+@pytest.mark.parametrize("stage", ("review_targeted_reread", "task_evidence_reread"))
+def test_targeted_article_read_retains_word_table_columns_and_attachment_location(stage):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from research_verify.task_evidence import gather_evidence
+
+    document = '''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body><w:p><w:r><w:t>Supplement table. Exposure by visit</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Visit</w:t></w:r></w:p></w:tc>
+          <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>Exposure arms</w:t></w:r></w:p></w:tc>
+        </w:tr><w:tr><w:tc><w:p><w:r><w:t>Follow-up</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>(9–14)</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>18</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+      </w:body></w:document>'''
+    raw = BytesIO()
+    with ZipFile(raw, "w") as archive:
+        archive.writestr("word/document.xml", document)
+    url = "https://pmc-oa-opendata.s3.amazonaws.com/PMC17.2/table.docx"
+    requests = []
+
+    def read(requested, **kwargs):
+        requests.append(requested)
+        return raw.getvalue() if requested == url else b"invalid Word archive"
+
+    client = SimpleNamespace(remaining=5, permit=lambda **kwargs: None, read_bytes=read,
+                             supplements=lambda pmcid: iter(()))
+    source = {"index": 1, "link": "https://pubmed.ncbi.nlm.nih.gov/12/", "pmcid": "PMC17",
+              "fetched_content": "The article reports a follow-up comparison in its supplement.",
+              "_archive_supplements": {"version": "PMC17.2", "files": ["damaged.docx", "table.docx"]}}
+    trace = SimpleNamespace(record=lambda *args: None)
+    assert gather_evidence(None, [source], [(1, "Find the follow-up result")], trace,
+                           stage, fetcher=client, model_passages=False)
+
+    table, = [passage for passage in source["_evidence_passages"] if passage["url"] == url]
+    assert requests == [url.replace("table.docx", "damaged.docx"), url]
+    assert "Supplement table. Exposure by visit\n\n| Visit | Exposure arms |  |" in table["text"]
+    assert "| Follow-up | 12<br>(9–14) | 18 |" in table["text"]
+    assert table["sha256"] == hashlib.sha256(table["text"].encode()).hexdigest()
+
+
+def test_gap_planner_can_read_an_attachment_for_one_direct_database_hit(monkeypatch):
+    from research_verify import task_evidence
+
+    plan = {"questions": [{"question": "Find the follow-up result in the supplement."}]}
+    source = {"index": 1, "title": "Exposure study", "pmid": "12",
+              "fetched_content": "The report outlines its groups.",
+              "_archive_supplements": {"version": "PMC17.2", "files": ["table.docx"]}}
+    def invoke(prompt, **kwargs):
+        assert "[1] Exposure study" in prompt
+        return json.dumps({"gaps": [{"source_id": 1, "question": plan["questions"][0]["question"]}]})
+
+    def gather(handler, sources, targets, trace, stage, fetcher):
+        assert targets == [(1, plan["questions"][0]["question"])]
+        assert stage == "task_evidence_reread"
+        return True
+
+    monkeypatch.setattr(task_evidence, "gather_evidence", gather)
+    handler = SimpleNamespace(_invoke_text=invoke)
+    trace = SimpleNamespace(record=lambda *args: None)
+    assert plan_evidence_gaps(handler, plan, [source], "", trace)
+    assert not plan_evidence_gaps(handler, plan, [{**source, "_archive_supplements": {}}], "", trace)
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 

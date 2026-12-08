@@ -1,4 +1,4 @@
-"""Read bounded spreadsheet evidence from article-linked supplements."""
+"""Read bounded table evidence from article-linked supplements."""
 import json
 from collections import Counter
 from io import BytesIO
@@ -291,8 +291,51 @@ def pdf_supplement_text(raw):
         return ""
 
 
-def archive_pdf_supplements(client, pmcid, attachments):
-    """Read PDFs named by the same article version in its JATS supplement elements."""
+def archive_document_supplements(client, pmcid, attachments):
+    """Read documents named by the same article version in its JATS supplements."""
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def word_tables(raw):
+        def paragraph_text(paragraph):
+            return "".join(node.text or "" for node in paragraph.iter(word + "t"))
+
+        with ZipFile(BytesIO(raw)) as archive:
+            entry = archive.getinfo("word/document.xml")
+            if entry.file_size > _MAX_OBJECT:
+                return ""
+            body = ET.fromstring(archive.read(entry)).find(word + "body")
+        if body is None or body.find(word + "tbl") is None:
+            return ""
+        blocks = []
+        for node in body:
+            if node.tag == word + "p":
+                if caption := paragraph_text(node).strip():
+                    blocks.append(caption)
+            elif node.tag == word + "tbl":
+                rows = []
+                for row in node.findall(word + "tr"):
+                    before = row.find(f"{word}trPr/{word}gridBefore")
+                    skipped = int(before.get(word + "val", "0")) if before is not None else 0
+                    cells = [""] * min(128, max(0, skipped))
+                    for cell in row.findall(word + "tc"):
+                        value = "<br>".join(filter(None, (paragraph_text(p).strip()
+                                                           for p in cell.findall(word + "p"))))
+                        span = cell.find(f"{word}tcPr/{word}gridSpan")
+                        width = int(span.get(word + "val", "1")) if span is not None else 1
+                        cells.append(value.replace("|", "\\|"))
+                        cells.extend([""] * min(127, max(0, width - 1)))
+                    if any(cells):
+                        rows.append(cells)
+                if rows and all(len(row) <= 128 for row in rows):
+                    width = max(map(len, rows))
+                    lines = ["| " + " | ".join(row + [""] * (width - len(row))) + " |" for row in rows]
+                    lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
+                    blocks.append("\n".join(lines))
+        if not any(block.startswith("| ") for block in blocks):
+            return ""
+        text = "\n\n".join(blocks)
+        return text if len(text) <= 150_000 else text[:150_000].rsplit("\n", 1)[0]
+
     version = attachments.get("version", "")
     number = version.removeprefix(str(pmcid).upper() + ".")
     if version == number or not number.isascii() or not number.isdigit():
@@ -303,15 +346,18 @@ def archive_pdf_supplements(client, pmcid, attachments):
     for name in names:
         if client.remaining <= 1:
             break
-        if not name.lower().endswith(".pdf") or PurePosixPath(name).name != name:
+        suffix = PurePosixPath(name).suffix.lower()
+        if suffix not in {".pdf", ".docx"} or PurePosixPath(name).name != name:
             continue
         url = f"{_BUCKET}/{quote(version, safe='')}/{quote(name, safe='')}"
         try:
             client.permit(engine="pubmed")
-            raw = client.read_bytes(url, limit=20_000_000, request_seconds=12, service="pubmed")
-            if text := pdf_supplement_text(raw):
+            limit = _MAX_OBJECT if suffix == ".docx" else 20_000_000
+            raw = client.read_bytes(url, limit=limit, request_seconds=12, service="pubmed")
+            text = word_tables(raw) if suffix == ".docx" else pdf_supplement_text(raw)
+            if text:
                 yield url, text
-        except (OSError, ValueError):
+        except (OSError, ValueError, BadZipFile, KeyError, ET.ParseError):
             continue
 
 

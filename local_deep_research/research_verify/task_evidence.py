@@ -78,15 +78,26 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             invoke = lambda prompt: handler._invoke_text(prompt, trace=trace, stage="passage_selection")
         passages, status = semantic_passages(raw, question, invoke)
         passages = [dict(passage, url=url) for passage in passages]
-        if stage == "review_targeted_reread" and hasattr(client, "supplements"):
+        review_reread = stage == "review_targeted_reread"
+        attachments = source.get("_archive_supplements") or {}
+        if not review_reread and stage == "task_evidence_reread" and len(items) == 1:
+            # A single-paper gap can be resolved before drafting, without fetching
+            # an entire supplemental package or introducing a separate model decision.
+            word_files = [name for name in attachments.get("files", []) if name.lower().endswith(".docx")]
+            attachments = {**attachments, "files": word_files} if word_files else {}
+        elif not review_reread:
+            attachments = {}
+        if (review_reread or attachments) and hasattr(client, "supplements"):
             from itertools import chain, islice
-            from .supplement_tables import archive_pdf_supplements, publisher_table_supplements, supplement_passages
+            from .supplement_tables import archive_document_supplements, publisher_table_supplements, supplement_passages
 
+            before = len(getattr(client, "events", ()))
             try:
                 files = ()
                 if pmcid:
-                    files = chain(archive_pdf_supplements(client, pmcid, source.get("_archive_supplements") or {}),
-                                  client.supplements(pmcid))
+                    files = archive_document_supplements(client, pmcid, attachments)
+                    if review_reread:
+                        files = chain(files, client.supplements(pmcid))
                 elif source.get("_body_acquisition") in {"retrieved_publisher_preview", "retrieved_publisher_text"}:
                     files = publisher_table_supplements(client, source)
                 for supplement_url, text in islice(files, 2):
@@ -97,6 +108,8 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             except Exception as error:
                 trace.record("supplement_read_unavailable", {
                     "source_id": index, "error_type": type(error).__name__})
+            if transport := getattr(client, "events", ())[before:]:
+                receipt["supplement_transport_events"] = transport
 
         if passages and status in {"screened", "complete_acquired"}:
             passages = [dict(passage, focused_reread=True) for passage in passages]
@@ -245,6 +258,10 @@ def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, us
     by_id = {int(source["index"]): source for source in sources}
     cited = cited_indices(draft)
     ranked = list(dict.fromkeys([*cited, *(int(s["index"]) for s in sources if s.get("_screened_task"))]))
+    if not ranked and len(sources) == 1 and any(
+            name.lower().endswith(".docx") for name in (sources[0].get("_archive_supplements") or {}).get("files", [])):
+        # A lone database hit can skip both draft citations and relevance screening.
+        ranked = [int(sources[0]["index"])]
     candidates = {index: by_id[index] for index in ranked if index in by_id and identity_fields(by_id[index])}
     if not candidates:
         return False

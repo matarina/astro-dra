@@ -139,6 +139,12 @@ class EvidenceFetcher:
             forbidden = classify_forbidden and response.status_code == 403
             if not forbidden:
                 response.raise_for_status()
+                response_headers = getattr(response, "headers", {})
+                declared_size = response_headers.get("Content-Length", "")
+                encoding = response_headers.get("Content-Encoding", "identity").strip().lower()
+                if (encoding in {"", "identity"} and declared_size.isdecimal()
+                        and len(declared_size) <= 20 and int(declared_size) > limit):
+                    raise TimeoutError("Evidence response exceeds retrieval budget")
             else:
                 limit = min(limit, 65_536)
             self.final_url = getattr(response, 'url', None) or url
