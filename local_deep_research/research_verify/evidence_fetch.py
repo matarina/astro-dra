@@ -19,7 +19,7 @@ from .source_identity import identity_fields, identity_provenance, reconcile_ide
 from .publisher_identity import nature_article_slug, normalized_pii, publisher_url_pii, source_piis
 from .textutil import extract_doi, normalize_title, publication_date_bounds
 from .source_relations import epmc_relations
-from .record_identity import make_record_provenance
+from .record_identity import bind_record_provenance, make_record_provenance
 
 # A challenge page that clears on its own is already retried by the render
 # loop; the click attempt is a second call, so it needs its own budget. The
@@ -196,6 +196,8 @@ class EvidenceFetcher:
             actual = identity_fields(found)
             if not any(actual.get(k) == v for k,v in ids.items()):
                 continue
+            if (rejected := identifiers.get('_disputed_doi')) and actual.get('doi') == rejected:
+                continue
             if any(actual[k] != ids[k] for k in actual.keys() & ids.keys()):
                 continue
             return record
@@ -334,6 +336,8 @@ class EvidenceFetcher:
                 self.events.append({"provider": provider, "status": "lookup_error",
                                     "error_type": type(exc).__name__})
                 return {}
+            if (rejected := source.get('_disputed_doi')) and ids.get('doi') == rejected:
+                ids.pop('doi')
             if any(known[k] != ids[k] for k in known.keys() & ids.keys()):
                 self.events.append({"provider": provider, "status": "identity_conflict"})
                 return {}
@@ -477,6 +481,7 @@ class EvidenceFetcher:
             record = {**ids, "title": xml_text(title) if title is not None else "",
                       "abstract": abstract, "abstract_url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
                       "journal": article.findtext("MedlineCitation/Article/Journal/Title"),
+                      "_nlm_journal_id": article.findtext("MedlineCitation/MedlineJournalInfo/NlmUniqueID"),
                       "language": languages[0] if len(languages) == 1 else languages or None,
                       "publication_types": [node.text for node in article.findall(
                           "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
@@ -1329,11 +1334,14 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
     resolved_sources = reconcile_identities(sources)
     doi_only = set()
     pmid_only = {}
+    pmids_by_doi = {}
     for source in resolved_sources:
         if source['identity_status'] == 'conflict':
             continue
         ids = identity_fields(source)
         locator = url_identifiers(source.get('link') or source.get('url'), declared_doi=ids.get('doi'))
+        if ids.get('doi') and ids.get('pmid'):
+            pmids_by_doi.setdefault(ids['doi'], set()).add(ids['pmid'])
         if ids.get('doi') and not ids.get('pmid'):
             if locator.get('doi') == ids['doi'] or source['identity_status'] == 'confirmed':
                 doi_only.add(ids['doi'])
@@ -1341,19 +1349,63 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
             # A complete report can be written directly from the registry, with no agent draft.
             if not required_ids or int(source['index']) in required_ids:
                 pmid_only.setdefault(ids['pmid'], []).append(source)
-    if doi_only and pmid_only and hasattr(fetcher, '_pubmed_records'):
+    collisions = {doi: pmids for doi, pmids in pmids_by_doi.items() if len(pmids) > 1}
+    lookup_pmids = list(dict.fromkeys(pmid for pmids in collisions.values() for pmid in sorted(pmids)))
+    if doi_only:
+        lookup_pmids.extend(pmid for pmid in pmid_only if pmid not in lookup_pmids)
+    if lookup_pmids and hasattr(fetcher, '_pubmed_records'):
         try:
-            indexed = fetcher._pubmed_records(list(pmid_only)[:24])
+            indexed = fetcher._pubmed_records(lookup_pmids[:24])
         except (OSError, ValueError, ET.ParseError) as exc:
             indexed = {}
             if trace:
                 trace.record('source_identity_bridge', {'status': 'pubmed_unavailable', 'error_type': type(exc).__name__})
         matched = False
+        for source, resolved in zip(sources, resolved_sources):
+            doi, pmid = resolved.get('doi'), resolved.get('pmid')
+            group = collisions.get(doi)
+            if (not group or not group.issubset(indexed) or resolved['identity_status'] != 'confirmed'
+                    or (source.get('record_provenance') or {}).get('provider') != 'europepmc'):
+                continue
+            record = indexed[pmid]
+            if record.get('doi') == doi:
+                continue
+            owners = [indexed[key] for key in group if indexed[key].get('doi') == doi]
+            journal_id = record.get('_nlm_journal_id')
+            source_journal = normalize_title(source.get('journal'))
+            if (len(owners) != 1 or not owners[0].get('_nlm_journal_id') or not journal_id
+                    or owners[0]['_nlm_journal_id'] == journal_id
+                    or not source_journal or source_journal != normalize_title(record.get('journal'))):
+                continue
+            if url_identifiers(source.get('link') or source.get('url')).get('pmid') != pmid:
+                continue
+            receipt = record['record_provenance']
+            corrected = {**source, '_disputed_doi': doi, 'doi': record.get('doi', ''),
+                         'record_provenance': receipt}
+            corrected.pop('DOI', None)
+            check = source.get('_verify')
+            discard_check = isinstance(check, dict) and identity_fields(check).get('doi') == doi
+            if discard_check:
+                corrected.pop('_verify', None)
+            if bind_record_provenance(corrected, identity_fields(corrected), receipt)['status'] != 'confirmed':
+                continue
+            if source.get('snippet') == academic_snippet(source, source.get('abstract')):
+                corrected['snippet'] = academic_snippet(corrected, source.get('abstract'))
+            for row in (source, resolved):
+                row.pop('DOI', None)
+                if discard_check:
+                    row.pop('_verify', None)
+                row.update(corrected)
+            matched = True
+            if trace:
+                trace.record('source_identity_bridge', {'source_index': source['index'],
+                             'status': 'doi_owned_by_other_pmid', 'doi': doi, 'pmid': pmid,
+                             'owner_pmid': owners[0]['pmid'], 'provider': 'pubmed'})
         for pmid, record in indexed.items():
             found = identity_fields(record)
             if found.get('pmid') != pmid or found.get('doi') not in doi_only:
                 continue
-            for source in pmid_only[pmid]:
+            for source in pmid_only.get(pmid, ()):
                 ids = identity_fields(source)
                 if any(found[k] != ids[k] for k in found.keys() & ids.keys()):
                     continue

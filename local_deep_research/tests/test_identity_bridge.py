@@ -2,6 +2,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from research_verify.evidence_fetch import EvidenceFetcher
 
 
@@ -133,6 +135,57 @@ def test_archive_mirror_gets_verified_preprint_status_at_writer_handoff():
     assert mirror['content'] == 'Archive material.' and mirror['link'] == archive['link']
     assert final['publication_status'] == 'unverified' and final['doi'] == '10.1234/final'
     assert conflict['identity_status'] == 'conflict' and conflict['record_provenance'] != pubmed
+
+
+@pytest.mark.parametrize(('second_doi', 'second_nlm_id', 'corrected'), [
+    ('', '789', True),
+    ('10.1234/primary', '789', False),
+    ('', '456', False),
+])
+def test_colliding_doi_requires_an_authoritative_owner_in_a_different_journal(second_doi, second_nlm_id, corrected):
+    from research_verify.evidence_fetch import from_epmc, resolve_source_identities
+    from research_verify.source_identity import identity_fields
+
+    doi = '10.1234/primary'
+    registered = [
+        {'id': '11', 'source': 'MED', 'doi': doi, 'title': 'Primary article', 'abstractText': 'First abstract.',
+         'journalInfo': {'journal': {'title': 'Primary Journal'}}},
+        {'id': '22', 'source': 'MED', 'doi': doi, 'title': 'Another publication', 'abstractText': 'Second abstract.',
+         'journalInfo': {'journal': {'title': 'Other Journal'}}},
+    ]
+    sources = [{**from_epmc(row), 'index': index} for index, row in enumerate(registered, 1)]
+    sources[1]['_verify'] = {'doi': doi, 'verified': True}
+    doi_xml = f'<ArticleId IdType="doi">{second_doi}</ArticleId>' if second_doi else ''
+    xml = f'''<PubmedArticleSet>
+       <PubmedArticle><MedlineCitation><PMID>11</PMID><Article>
+       <ArticleTitle>Primary article</ArticleTitle><Journal><Title>Primary Journal</Title></Journal>
+       </Article><MedlineJournalInfo><NlmUniqueID>456</NlmUniqueID></MedlineJournalInfo></MedlineCitation>
+       <PubmedData><ArticleIdList><ArticleId IdType="doi">{doi}</ArticleId></ArticleIdList></PubmedData>
+       </PubmedArticle>
+       <PubmedArticle><MedlineCitation><PMID>22</PMID><Article>
+       <ArticleTitle>Another publication</ArticleTitle><Journal><Title>Other Journal</Title></Journal>
+       </Article><MedlineJournalInfo><NlmUniqueID>{second_nlm_id}</NlmUniqueID></MedlineJournalInfo></MedlineCitation>
+       <PubmedData><ArticleIdList>{doi_xml}</ArticleIdList></PubmedData>
+       </PubmedArticle>
+       </PubmedArticleSet>'''
+    fetcher = EvidenceFetcher({})
+    fetcher.permit = lambda **kw: None
+    calls = []
+
+    def read(url, *, params, **kwargs):
+        calls.append(params)
+        return xml if 'efetch.fcgi' in url else json.dumps({'resultList': {'result': [registered[1]]}})
+
+    fetcher.read = read
+    resolve_source_identities(sources, fetcher, required_ids={2})
+    assert len(calls) == 1 and calls[0]['id'] == '11,22'
+    assert identity_fields(sources[0])['doi'] == doi
+    assert identity_fields(sources[1]).get('doi') == (None if corrected else doi)
+    assert sources[1]['content'] == 'Second abstract.'
+    if corrected:
+        assert sources[1]['record_provenance']['provider'] == 'pubmed'
+        assert doi not in sources[1]['snippet'] and '_verify' not in sources[1]
+        assert fetcher.record(sources[1]) is None
 
 
 def test_matched_archive_returns_only_the_articles_own_identifiers():
