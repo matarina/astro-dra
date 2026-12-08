@@ -74,6 +74,52 @@ def test_repair_confirmations_defer_only_edits_that_need_evidence(
         )
 
 
+def test_repair_confirmation_defers_conflicting_verdict_without_losing_other_edits():
+    quotes = (
+        "The survey used cameras at 12 parks. It counted 28 trees at 19 parks.",
+        "The trail survey recorded 45 signs.",
+    )
+    material = format_source_documents([
+        SimpleNamespace(page_content=" ".join(quotes), metadata={"index": 7, "title": "Survey results"}),
+    ])
+    issues = [
+        {"statement": "The survey counted 82 trees at 12 parks [7].",
+         "replacement": "The survey counted 28 trees at 12 parks [7].",
+         "status": "contradiction", "source_id": 7, "evidence_quote": quotes[0]},
+        {"statement": "The trail survey recorded 54 signs [7].",
+         "replacement": "The trail survey recorded 45 signs [7].",
+         "status": "contradiction", "source_id": 7, "evidence_quote": quotes[1]},
+    ]
+    answer = "\n\n".join(issue["statement"] for issue in issues)
+    approval = {"original_supported": False, "replacement_supported": True, "same_analysis": True}
+    decisions = [
+        {"candidate_index": 0, **approval, "replacement_attribute_checks": [
+            {"attribute": "tree count", "evidence_quote": quotes[0], "source_id": 7, "result": "supported"},
+            {"attribute": "parks in the tree count", "evidence_quote": quotes[0],
+             "source_id": 7, "result": "contradiction"},
+        ]},
+        {"candidate_index": 1, **approval, "replacement_attribute_checks": [
+            {"attribute": "sign count", "evidence_quote": quotes[1], "source_id": 7, "result": "supported"},
+        ]},
+    ]
+    calls = []
+
+    def reply(prompt, **kwargs):
+        calls.append(prompt)
+        return json.dumps({"decisions": decisions, "needs_evidence": []})
+
+    revised, applied, pending = confirm_repairs(
+        SimpleNamespace(_invoke_text=reply), answer, issues, material, "Question", DISABLED,
+    )
+
+    assert revised == "\n\n".join((issues[0]["statement"], issues[1]["replacement"]))
+    assert [edit["statement"] for edit in applied] == [issues[1]["statement"]]
+    assert [(row["statement"], row["status"]) for row in pending] == [
+        (issues[0]["statement"], "repair_not_confirmed"),
+    ]
+    assert len(calls) == 1
+
+
 def test_repair_confirmation_sees_only_literal_source_bound_contradicted_clauses():
     original = "The surveys used two methods jointly in the east and west regions [7]."
     replacement = "The surveys used different methods in the east and west regions [7]."
