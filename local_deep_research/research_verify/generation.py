@@ -389,12 +389,27 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
                         additional_body = True
             if body_fits and abstract and abstract not in context:
                 context = abstract + "\n\n" + context
-            text = context + "\n\n" + "\n\n".join(
-                f"ORIGINAL PASSAGE ({item['url']}, characters {item['start']}–{item['end']}):\n"
-                + (item["section_context"] + "\n" if item.get("section_context") else "")
-                + ("Passage text is included above." if item["text"] in context else item["text"])
-                for item in passages
-            )
+            rendered_passages = []
+            displayed = []
+            for item in passages:
+                quote = item["text"]
+                already_shown = quote in context
+                if not already_shown:
+                    for previous in displayed:
+                        if (previous["url"] == item["url"] and previous["start"] <= item["start"]
+                                and item["end"] <= previous["end"]):
+                            start = item["start"] - previous["start"]
+                            if previous["text"][start:start + len(quote)] == quote:
+                                already_shown = True
+                                break
+                rendered_passages.append(
+                    f"ORIGINAL PASSAGE ({item['url']}, characters {item['start']}–{item['end']}):\n"
+                    + (item["section_context"] + "\n" if item.get("section_context") else "")
+                    + ("Passage text is included above." if already_shown else quote)
+                )
+                if not already_shown:
+                    displayed.append(item)
+            text = context + "\n\n" + "\n\n".join(rendered_passages)
             scope = "; verified text locations in acquired material"
             view_kind = "complete_acquired_text" if body_fits else "retained_source_passages"
             if body_fits:
