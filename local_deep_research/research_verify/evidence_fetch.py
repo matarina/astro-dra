@@ -507,6 +507,8 @@ class EvidenceFetcher:
                 record["pubdate"] = record["publication_years"][0]
             record["record_provenance"] = make_record_provenance("pubmed_efetch", {
                 "uid": pmid, "title": record["title"], "doi": record.get("doi"),
+                "fulljournalname": record.get("journal"),
+                "source": article.findtext("MedlineCitation/Article/Journal/ISOAbbreviation"),
                 "lang": record["language"], "pubtype": record["publication_types"],
                 "articleids": ([{"idtype": "pmc", "value": record["pmcid"]}]
                                if record.get("pmcid") else []),

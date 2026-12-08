@@ -365,3 +365,41 @@ def test_report_doi_uses_authoritative_record_for_explicit_cited_pmid(
     expected = answer.replace(printed, recorded) if corrected else answer
     assert outcome["content"] == expected
     assert checked == ([expected] if review_enabled else [])
+
+
+@pytest.mark.parametrize("venue_in_receipt", [True, False])
+def test_writer_binds_plain_journal_cells_to_their_cited_article(monkeypatch, venue_in_receipt):
+    from research_verify import evidence_flow, task_evidence
+    from research_verify.record_identity import make_record_provenance
+
+    monkeypatch.setattr(evidence_flow, "resolve_source_identities", lambda *args, **kwargs: None)
+    monkeypatch.setattr(evidence_flow, "resolve_versions", lambda *args, **kwargs: None)
+    monkeypatch.setattr(task_evidence, "task_coverage", lambda *args, **kwargs: {})
+    sources = []
+    for index, pmid, title, journal, alias in (
+        (3, "42", "Listed study", "Journal Alpha", "J Alpha"),
+        (4, "43", "Other study", "Journal Beta", "J Beta"),
+    ):
+        api_record = {"uid": pmid, "title": title}
+        if venue_in_receipt or index == 4:
+            api_record.update(fulljournalname=journal, source=alias)
+        sources.append({"index": index, "pmid": pmid, "title": title, "journal": journal,
+                        "link": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/", "abstract": f"Result of {title}.",
+                        "record_provenance": make_record_provenance("pubmed", api_record)})
+    answer = (
+        "| 文献 | 期刊/来源 | 结论 |\n"
+        "| --- | --- | --- |\n"
+        "| Listed study [3] | Journal Beta | The supported finding. |\n"
+        "| Listed study [3] | J Alpha | Keep the recognized abbreviation. |\n"
+        "| Listed study [3] | Journal Beta (search result) | Keep the access note. |\n"
+        "| Listed study [3] and Other study [4] | Journal Beta | Multiple works. |\n"
+        "| Different titled study [3] | Journal Beta | The title conflicts with the citation. |\n"
+        "| Listed study | Journal Beta | Comparison cited here [3]. |\n"
+    )
+    model = SimpleNamespace(invoke=lambda prompt: SimpleNamespace(content=answer))
+    writer = handler(model)
+    writer.settings_snapshot = {"citation.enable_source_reading": False}
+    outcome = writer.analyze_followup("Report the papers and their findings.", sources, "", 0)
+    expected = (answer.replace("| Journal Beta | The supported finding.", "| Journal Alpha | The supported finding.")
+                if venue_in_receipt else answer)
+    assert outcome["content"].strip() == expected.strip()

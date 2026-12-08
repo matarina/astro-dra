@@ -41,6 +41,7 @@ def make_record_provenance(provider, record):
         return None
     ids, record_source, record_type = {}, "", []
     event_name, primary_url = "", ""
+    journal, journal_abbreviation = "", ""
     related_articles = []
     if provider == "europepmc":
         record_id, record_source = str(record.get("id") or ""), str(record.get("source") or "")
@@ -56,6 +57,12 @@ def make_record_provenance(provider, record):
         title = _title(record.get("title"))
         record_type = (record.get("pubTypeList") or {}).get("pubType") or []
         state = "preprint" if record_source == "PPR" else "indexed_record"
+        if record_source in {"MED", "PMC"}:
+            issue = record.get("journalInfo")
+            venue = issue.get("journal") if isinstance(issue, dict) else None
+            venue = venue if isinstance(venue, dict) else {}
+            journal = _title(venue.get("title") or record.get("journalTitle"))
+            journal_abbreviation = _title(venue.get("medlineAbbreviation") or venue.get("isoabbreviation"))
     elif provider in {"pubmed", "pubmed_efetch"}:
         record_id = _pmid(record.get("uid"))
         if not record_id or record.get("error"):
@@ -74,12 +81,14 @@ def make_record_provenance(provider, record):
         if len(serial_piis) == 1 and None not in serial_piis:
             ids["serial_pii"] = serial_piis.pop()
         title, record_type, state = _title(record.get("title")), record.get("pubtype") or [], "indexed_record"
+        journal, journal_abbreviation = _title(record.get("fulljournalname")), _title(record.get("source"))
     elif provider in {"pmc_efetch", "pmc_fulltext"}:
         pmcid = str(record.get("pmcid") or "").upper()
         if not re.fullmatch(r"PMC[1-9][0-9]*", pmcid):
             return None
         record_id, pmid, doi = pmcid, _pmid(record.get("pmid")), extract_doi(record.get("doi"))
         title, state = _title(record.get("title")), "indexed_record"
+        journal = _title(record.get("journal"))
         if isinstance(record.get("article_type"), str):
             record_type = [record["article_type"]]
     else:
@@ -89,6 +98,13 @@ def make_record_provenance(provider, record):
         record_id, pmid, pmcid = doi.casefold(), None, ""
         title = _title(record.get("title"))
         record_type = [record["type"]] if isinstance(record.get("type"), str) else []
+        if record_type == ["journal-article"]:
+            containers = record.get("container-title")
+            abbreviated = record.get("short-container-title")
+            if isinstance(containers, list) and len(containers) == 1:
+                journal = _title(containers[0])
+            if isinstance(abbreviated, list) and len(abbreviated) == 1:
+                journal_abbreviation = _title(abbreviated[0])
         if isinstance(record.get("event"), dict):
             event_name = _title(record["event"].get("name"))
         resource = record.get("resource")
@@ -116,11 +132,15 @@ def make_record_provenance(provider, record):
         record_type = [record_type]
     if any(str(t).casefold() in {"preprint", "prepublication"} for t in record_type):
         state = "preprint"
+    venue = {"journal": journal} if journal and state != "preprint" else {}
+    if venue and journal_abbreviation:
+        venue["journal_abbreviation"] = journal_abbreviation
     return {"schema_version": "api-record-1",
             "provider": "pubmed" if provider == "pubmed_efetch" else provider,
             "endpoint": ENDPOINTS[provider], "record_id": record_id,
             "record_source": record_source, "identifiers": ids, "title": title,
             "record_types": record_type, "record_state": state,
+            **venue,
             **({"event_name": event_name} if event_name else {}),
             **({"primary_url": primary_url} if primary_url else {}),
             **({"related_articles": related_articles} if related_articles else {}),
@@ -177,8 +197,11 @@ def bind_record_provenance(source, source_ids, receipt):
         return {**evidence, "status": "conflict", "reason": "record_title_metadata_difference"}
     event_name = _title(receipt.get("event_name")) if provider == "crossref" else ""
     related_articles = receipt.get("related_articles") if provider == "crossref" else None
+    venue = {key: value for key in ("journal", "journal_abbreviation")
+             if receipt.get("record_state") != "preprint" and (value := _title(receipt.get(key)))}
     return {**evidence, "status": "confirmed", "reason": "api_record_metadata_bound",
             "record_state": receipt.get("record_state", "unknown"), "identifiers": ids,
+            **venue,
             **({"event_name": event_name} if event_name else {}),
             **({"related_articles": related_articles} if isinstance(related_articles, list) else {}),
             "record_types": receipt.get("record_types") or []}

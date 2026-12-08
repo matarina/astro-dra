@@ -1476,3 +1476,9 @@ CRASH-2 的 *Lancet* 刊载在 Europe PMC 和 NLM 原始回执中均有 23–32�
 对最后一组启用思考后，伦敦种子 41 在第八次请求得到附逐字原文的事实矛盾。沿用现有改稿和独立确认，再用两次调用（13,656 tokens，2.980 秒）完成发布。修正版只改了结论段，写出 2019 年政策后三个月中心交通点 PM₂.₅ 的 12.7% 降幅，保留其他区域、站点和 2023 年扩展结果。它仍有另一处交通点与背景点比较范围的错误。报告、引用映射、耗时、分组回执及待验候选均保存于 `/data1/maxw/astro-dra-artifacts/review-first-pass-20261209/`。
 
 末组预拆的两次伦敦对照在原 8 次内均未改稿，耗时 319.678／302.482 秒。后一个种子定位了原文反例，但同样额外给两次改稿与确认时，确认器仍把原句判为有证据，拒绝了改句。预留和自适应候选分别通过 554／555 项，35 项原有失败一致。实验补丁已还原，只提交核验记录。
+
+### 2026-12-09 · 单篇文献表格的刊名归属
+
+客户 05 第 24 项确认属实。原 PDF 第 3 页把 Xu 和 Bersi 的综述写成 *Pharmacological Research* 2025。NLM 与出版方均登记为 *Cells* 2026 年第 15 卷第 18 期，文章号 1645。原 PDF 生成时的作者请求未找到，后续真实请求已能送达刊名。现沿用权威题录的论文身份回执携带刊名及已登记的缩写。写完后，只有表格里的论文与唯一引文匹配、刊名回执实际已送达、刊名单元恰好用了另一篇已绑定来源的刊名时，才纠正该单元。旧回执没有相应字段时沿用原行为，无新增网络或模型调用。 [NLM 题录](https://pubmed.ncbi.nlm.nih.gov/42782746/) · [原刊](https://www.mdpi.com/2073-4409/15/18/1645) · [窗格 1.1 核对原 PDF](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/pane-journal.md)
+
+安装版固定重放原 PDF 表格，Quick 和详细发布均只把刊名单元改为 *Cells*，保留引用的 PMID 42782746、原行其余内容和引用映射。独立 Camden 对照中，正确简写原样保留，将伦敦论文刊名故意写入 Camden 行时也只改回该单元。沿用同一 DeepSeek 对客户题和异题各做两次写作配对，两臂的客户题四份均写对该刊名，未自然复现旧错。异题两臂均只能从给定摘要讨论伦敦 PM₂.₅，不能据此验证原刊正文的局部降幅。模型调用均正常结束，每臂 4 次，基线／候选中位数 11.916／10.916 秒，总量 19,528／19,636 tokens。安装回归 552／554 通过，同样 35 项既有失败。本轮只验证表格刊名，原 PDF 两处正文错刊、表格年份以及 04 的全组错归期刊仍未解决。 [原表修正前](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/journal-replay/baseline/original-excerpt/41/report.md) · [原表修正后](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/journal-replay/candidate-final/original-excerpt/41/report.md) · [成稿、映射及调用统计](/data1/maxw/astro-dra-artifacts/cited-table-journal-20261209/audit.json)

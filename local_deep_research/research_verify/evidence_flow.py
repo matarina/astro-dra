@@ -2356,6 +2356,63 @@ Provide the answer with citations. Do not create the bibliography or invent sour
             answer = answer[:start] + edit["after"] + answer[start + len(edit["before"]):]
         if identifier_edits:
             trace.record('writer_identifier_corrections', {'batch': number, 'edits': identifier_edits})
+        if "|" in answer and ("journal" in answer.casefold() or "期刊" in answer):
+            from .report_syntax import citations_in
+            from .source_identity import identity_provenance
+            from .textutil import normalize_title
+
+            # A paper's table row may borrow a nearby paper's journal. Limit
+            # the correction to a plain venue field on a uniquely cited row,
+            # with both journal names supplied by bound article records.
+            venues = {}
+            for source in sources:
+                index = int(source["index"])
+                proof = identity_provenance(source)
+                journal = proof.get("journal")
+                metadata = material.views.get(index, {}).get("metadata", "")
+                title = source.get("title")
+                if (proof["status"] == "confirmed" and journal and isinstance(title, str)
+                        and not any(char in journal for char in "|[]*_`<>\\")
+                        and f"Journal: {journal}" in metadata.splitlines()):
+                    aliases = {normalize_title(journal), normalize_title(proof.get("journal_abbreviation") or "")}
+                    titles = {normalize_title(title), normalize_title(title.split(":", 1)[0])}
+                    venues[index] = (journal, aliases - {""}, titles - {""})
+            known_venues = set().union(*(aliases for _, aliases, _ in venues.values()))
+            journal_edits = []
+            for unit in review_units(answer):
+                if unit.kind != "table_candidate" or len(unit.citations) != 1 or "\\" in unit.text or "`" in unit.text:
+                    continue
+                index, = unit.citations
+                if index not in venues:
+                    continue
+                header = [normalize_title(cell) for cell in unit.context.split("|")]
+                cells = unit.text.split("|")
+                labels = [i for i, field in enumerate(header) if field in {"journal", "journal source", "期刊", "期刊 来源"}]
+                papers = [i for i, field in enumerate(header) if field in {"paper", "article", "study", "文献", "论文"}]
+                if len(header) != len(cells) or len(labels) != 1 or len(papers) != 1:
+                    continue
+                paper = cells[papers[0]]
+                references = citations_in(paper)
+                if len(references) != 1 or references[0].indices != (index,):
+                    continue
+                citation, = references
+                journal, aliases, titles = venues[index]
+                displayed_title = normalize_title(paper[:citation.start] + paper[citation.end:])
+                if displayed_title and displayed_title not in titles:
+                    continue
+                column, = labels
+                old = cells[column].strip()
+                normalized = normalize_title(old)
+                if (normalized not in known_venues or normalized in aliases
+                        or any(char in old for char in "[]*_`<>")):
+                    continue
+                start = unit.report_start + sum(len(cell) + 1 for cell in cells[:column]) + cells[column].index(old)
+                journal_edits.append({"start": start, "source_id": index, "before": old, "after": journal})
+            for edit in reversed(journal_edits):
+                start = edit["start"]
+                answer = answer[:start] + edit["after"] + answer[start + len(edit["before"]):]
+            if journal_edits:
+                trace.record('writer_journal_corrections', {'batch': number, 'edits': journal_edits})
         if reviewing:
             answer, documents, applied, unresolved, reviewed_ids = review_answer(
                 handler,writer_question,answer,documents,sources,trace,register,number,budget,network_state,call_budget,
