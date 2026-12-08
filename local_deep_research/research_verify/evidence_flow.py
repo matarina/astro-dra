@@ -2020,6 +2020,15 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     known_evidence = {}
     verify_eligibility = bool(journal_selection) or has_eligibility_constraints(plan)
     metric_order = journal_selection.get("order")
+    registration_metric = plan.get("registration_jif") or {}
+    draft_metric_group = None
+    if ((journal_selection or registration_metric or plan.get("journal_metric_comparison"))
+            and journal_selection.get("minimum") is None and registration_metric.get("minimum") is None):
+        draft_metric_group = re.compile(
+            r"(?m)^(?P<item>[ \t]*(?:[0-9]+[.)]|[-+*])[ \t]+)"
+            r"(?:\*\*|__)?(?:JIF|IF|(?i:(?:journal )?impact factor)|(?:期刊)?影响因子)"
+            r"[ \t]*(?:[<>]=?|[≥≤=＞＜＝])[ \t]*\d[^\n]*"
+        )
     from collections import deque
     from .generation import EvidenceBudgetExceeded, format_source_documents, format_reading_scope
 
@@ -2028,6 +2037,16 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
         number = len(answers) + 1
         working = pending_batches.popleft()
         writing_draft, interpretation_notes = prepare_draft_for_writing(working)
+        if draft_metric_group:
+            # An exploratory draft grouping cannot set the report's cutoff.
+            # Keep its source leads for evaluation against the actual request.
+            for match in reversed(list(draft_metric_group.finditer(writing_draft))):
+                indices = cited_indices(match[0])
+                replacement = (match["item"] + "Sources for evaluating relevance: "
+                               + " ".join(f"[{index}]" for index in indices)) if indices else ""
+                interpretation_notes.append({"kind": "draft_metric_group",
+                                             "original": match[0], "source_ids": indices})
+                writing_draft = writing_draft[:match.start()] + replacement + writing_draft[match.end():]
         required = required_sources(working,sources)
         total_batches = number + len(pending_batches)
         trace.record('evidence_plan',{'batch':number,'batches':total_batches,'required_ids':sorted(required),

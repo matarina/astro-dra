@@ -5,7 +5,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
 import json
+import re
 from typing import Literal
+from unicodedata import normalize
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -98,6 +100,20 @@ def validate_task_plan(query, value):
         if isinstance(records, list):
             grounded = [entry for item in records if (entry := _grounded(item, query))
                         and isinstance(entry.get(field), str) and entry[field].strip()]
+            if key == "eligibility":
+                # The journal metric tool owns the cutoff. A scientific
+                # criterion may still arrive with a proposed metric limit;
+                # retain the user's literal requirement if the value is new.
+                for i, entry in enumerate(grounded):
+                    criterion = normalize("NFKC", entry[field])
+                    if not re.search(r"(?<![A-Za-z0-9])(?:JIF|IF)(?![A-Za-z0-9])"
+                                     r"|(?i:impact\s+factor)|影响因子", criterion):
+                        continue
+                    quote = entry["user_quote"]
+                    claimed = set(re.findall(r"\d+(?:\.\d+)?", criterion))
+                    stated = set(re.findall(r"\d+(?:\.\d+)?", normalize("NFKC", quote)))
+                    if claimed - stated:
+                        grounded[i] = {**entry, field: quote}
             if grounded:
                 result[key] = grounded
     for key in ("publication_years", "report_publication_years"):

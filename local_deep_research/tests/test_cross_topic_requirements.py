@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from research_verify.generation import format_source_documents
 from research_verify.record_identity import make_record_provenance
 from research_verify.task_eligibility import assess_eligibility
@@ -180,6 +182,54 @@ def test_later_search_can_extend_a_plan_and_retry_without_duplicates():
         c.record_task_requirements(update)
     assert c.task_plan["eligibility"] == first["eligibility"] + more["eligibility"]
     assert c.task_plan["questions"] == first["questions"] + more["questions"]
+
+
+def test_search_criteria_cannot_add_a_numerical_condition_to_a_user_quote():
+    c = collector()
+    c.task_question = ("Find 20 studies of river restoration with at least １２ months of follow-up. "
+                       "Search the past three years. Prefer higher impact factors.")
+    user_topic = "studies of river restoration"
+    c.record_task_requirements({"eligibility": [
+        {"criterion": "river restoration with JIF > 20", "user_quote": user_topic},
+        {"criterion": "river restoration with JIF above 20", "user_quote": user_topic},
+        {"criterion": "at least 12 months of follow-up", "user_quote": "at least １２ months of follow-up"},
+        {"criterion": "published during 2023–2026", "user_quote": "the past three years"},
+    ]})
+
+    assert c.task_plan["eligibility"] == [
+        {"criterion": user_topic, "user_quote": user_topic},
+        {"criterion": "at least 12 months of follow-up", "user_quote": "at least １２ months of follow-up"},
+        {"criterion": "published during 2023–2026", "user_quote": "the past three years"},
+    ]
+
+
+@pytest.mark.parametrize(("selection", "user_request", "keeps_cutoff"), [
+    ({"year": "latest", "order": "descending"}, "Rank river restoration papers by JIF.", False),
+    ({"year": "latest"}, "Display the JIF of river restoration papers.", False),
+    ({"year": "latest", "minimum": 20, "operator": ">="}, "Find river restoration papers with JIF ≥ 20.", True),
+])
+def test_writer_draft_uses_only_the_requested_journal_cutoff(monkeypatch, selection, user_request, keeps_cutoff):
+    from research_verify import evidence_flow
+
+    monkeypatch.setattr(evidence_flow, "resolve_source_identities", lambda *args, **kwargs: None)
+    monkeypatch.setattr(evidence_flow, "resolve_versions", lambda *args, **kwargs: None)
+    monkeypatch.delenv("DRA_REVISION_MODE", raising=False)
+    capture = Capture()
+    writer = handler(capture)
+    writer.task_question = user_request
+    writer.journal_selection = selection
+    lead = "1. **JIF ≥ 20 yields one eligible paper** [17]."
+    author_text = "The authors used JIF ≥ 20 to select journals for their survey."
+    source = {"index": 17, "title": "River restoration survey", "abstract": author_text}
+
+    writer.analyze_followup(user_request, [source], lead + "\n2. The survey followed 18 sites [17].", 0)
+    prompt = next(p for p in capture.prompts if "Previous Knowledge:\n" in p)
+    draft = prompt.split("Previous Knowledge:\n", 1)[1].split("Original user request:", 1)[0]
+    assert (lead in draft) is keeps_cutoff
+    assert "The survey followed 18 sites [17]." in draft
+    assert author_text in prompt.split("New Sources:\n", 1)[1]
+    if not keeps_cutoff:
+        assert "Sources for evaluating relevance: [17]" in draft
 
 
 def test_source_block_preserves_cross_topic_fields_and_their_own_source():
