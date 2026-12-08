@@ -494,6 +494,31 @@ def test_revision_keeps_separate_passages_overlapping_a_bound_excerpt():
     assert result["evidence_sources"] == [{"source_id": 1, "quote": first}]
 
 
+@pytest.mark.parametrize("layout", ["same_passage", "different_passage", "wrong_source"])
+def test_revision_locates_multiple_ellipses_from_a_previously_bound_passage(layout):
+    from research_verify.writer_revision import revise_finding
+
+    prior = "The coastal network used fixed instruments."
+    first = "The stations recorded a total of 114 daily air temperature readings."
+    second = "A separate mobile survey used observations at ten locations."
+    third = "The mobile survey contributed 230 additional observations."
+    visible = prior + (" " if layout != "different_passage" else "\n\n") + first + "\n\n" + second
+    texts = {1: visible + " " + third} if layout != "wrong_source" else {1: visible, 2: third}
+    issue = {"status": "contradiction", "statement": "The fixed instruments recorded 230 readings [1].",
+             "source_id": 1, "evidence_quote": [prior, first + " … " + second + " ... " + third]}
+
+    def invoke(prompt, **options):
+        packet = json.loads(prompt.rsplit("\n", 1)[1])
+        expected = [prior, first, second, third] if layout == "same_passage" else [prior]
+        assert list(packet["evidence"].values()) == [{"source_id": 1, "quote": quote} for quote in expected]
+        assert packet.get("independently_located_additional_passages") == (
+            ["E2", "E3", "E4"] if layout == "same_passage" else None)
+        return '{"action":"keep"}'
+
+    assert revise_finding(issue, {"source_ids": [1]}, texts, "How many readings?",
+                          invoke, DISABLED, 2)["writer_revision"] == "keep"
+
+
 def test_revision_recovers_separate_pdf_passages_only_from_the_visible_cited_source():
     from research_verify.writer_revision import revise_finding
 

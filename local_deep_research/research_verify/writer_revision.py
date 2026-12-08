@@ -53,8 +53,8 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
                     following = source_text[start.end():start.end() + 640 + len(right)].partition('\n')[0]
                     matches.extend(source_text[start.start():start.end() + end.end()]
                                    for end in re.finditer(re.escape(right), following))
-                if not matches and left in source_text and right in source_text:
-                    separated.append((sid, anchors))
+            if not matches and len(anchors) > 1 and all(len(part) >= 24 and part in source_text for part in anchors):
+                separated.append((sid, anchors))
             if len(matches) != 1:
                 if not matches and sid in (pdf_texts or {}) and (len(anchors) == 1 or min(map(len, anchors)) >= 24):
                     pdf_quotes.append((sid, anchors))
@@ -66,15 +66,18 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
             catalog[key] = entry
             if abbreviated:
                 restored_quotes.append(key)
-    # A previously bound excerpt can locate a longer source passage, while
-    # still treating the two sides of an ellipsis as independent quotations.
+    # A previously bound excerpt can identify the original passage containing
+    # one anchor. Keep the other verified anchors as independent quotations.
     independent = []
     bound_excerpts = list(catalog.values())
     for sid, anchors in separated:
         existing = [entry['quote'] for entry in bound_excerpts
                     if entry['source_id'] == sid and len(entry['quote']) >= 24]
         if not any(anchor in quote or quote in anchor for quote in existing for anchor in anchors):
-            continue
+            passages = evidence[sid].splitlines()
+            if not any(any(quote in passage for quote in existing) and any(anchor in passage for anchor in anchors)
+                       for passage in passages):
+                continue
         for anchor in anchors:
             if any(entry['source_id'] == sid and anchor in entry['quote'] for entry in catalog.values()):
                 continue
