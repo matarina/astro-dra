@@ -2722,7 +2722,9 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             from research_verify import get_config
             from research_verify.doi_validator import DoiValidator, badge_for
             from research_verify.http_client import HttpClient
-            from research_verify.source_identity import identity_provenance
+            from research_verify.models import VerifyResult
+            from research_verify.source_identity import canonical_url, identity_fields, identity_provenance, with_identity
+            from research_verify.textutil import normalize_title
         except Exception as exc:  # package not shipped
             logger.warning(f"research_verify import failed: {exc}")
             return
@@ -2744,6 +2746,7 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             logger.warning(f"doi_validation skipped: {exc}")
             return
 
+        primary_records, unbound_pages = {}, []
         for idx, vr in results.items():
             src = self.collector.find_by_index(idx)
             if src is None:
@@ -2751,10 +2754,38 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
             src["_verify"] = vr.model_dump()
             src["_verify_badge"] = badge_for(vr)
             record = vr.record_provenance or {}
-            if not (src.get("title") or src.get("name")) and (title := record.get("title")):
-                proof = identity_provenance(src)
-                if proof["status"] == "confirmed" and proof.get("record_sha256") == record.get("record_sha256"):
+            proof = identity_provenance(src)
+            if proof["status"] == "confirmed" and proof.get("record_sha256") == record.get("record_sha256"):
+                title = record.get("title")
+                if title and not (src.get("title") or src.get("name")):
                     src["title"] = title
+                if title and (doi := proof["identifiers"].get("doi")) and (url := canonical_url(record.get("primary_url"))):
+                    primary_records.setdefault(url, {})[doi] = vr
+            if proof["status"] != "conflict" and not identity_fields(src):
+                unbound_pages.append(src)
+
+        # Use the exact registered landing page and its own citation metadata.
+        # An arbitrary mirror or a later version can share the paper's title.
+        for src in unbound_pages:
+            matches = primary_records.get(canonical_url(src.get("link") or src.get("url")), {})
+            if len(matches) != 1:
+                continue
+            doi, verified = next(iter(matches.items()))
+            title = verified.record_provenance["title"]
+            expected_title = normalize_title(title)
+            local_title = normalize_title(src.get("title") or src.get("name"))
+            if local_title != expected_title:
+                page = src.get("fetched_content") or src.get("raw_content")
+                if not isinstance(page, str):
+                    continue
+                front = page[:5000]
+                if doi.casefold() not in front.casefold() or expected_title not in normalize_title(front):
+                    continue
+            check = VerifyResult(doi=doi, verified=True, source="crossref", title_ok=True,
+                                 record_provenance=verified.record_provenance,
+                                 lookup_status="registered_primary_url_bound", verified_at=verified.verified_at)
+            src.update(with_identity({**src, "doi": doi, "title": title, "_verify": check.model_dump(),
+                                      "_verify_badge": badge_for(check)}))
         logger.info("doi_validation: completed {} of {} source checks", len(results), len(sources))
 
     def _attach_constraint_match(

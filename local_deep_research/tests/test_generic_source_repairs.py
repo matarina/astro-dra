@@ -929,6 +929,42 @@ def test_identifier_verification_carries_a_bound_missing_title(monkeypatch):
     assert sources.find_by_index(3)["title"] is None
 
 
+def test_verified_primary_landing_page_inherits_only_its_own_doi(monkeypatch):
+    import asyncio
+    from local_deep_research.advanced_search_system.strategies.langgraph_agent_strategy import (
+        LangGraphAgentStrategy, SearchResultsCollector,
+    )
+    from research_verify.http_client import HttpClient, HttpResult
+    from research_verify.source_identity import identity_provenance
+
+    doi = "10.1000/field-experiment"
+    title = "How tree shade changes urban temperatures"
+    publisher = "https://publisher.example/abstracts/field-experiment"
+    page = f"# Abstract 501\n\nCitation: {title}. https://doi.org/{doi}"
+    rows = [
+        {"index": 1, "link": f"https://doi.org/{doi}", "title": title},
+        {"index": 2, "link": publisher, "title": "Abstract 501", "fetched_content": page},
+        {"index": 3, "link": "https://repository.example/preprint/501", "fetched_content": page},
+    ]
+    calls = []
+
+    async def get(self, url, **kwargs):
+        calls.append(url)
+        return HttpResult(200, {"message": {"DOI": doi, "title": [title], "resource": {
+            "primary": {"URL": publisher}
+        }}}, None)
+
+    monkeypatch.setattr(HttpClient, "get", get)
+    subject = SimpleNamespace(collector=SearchResultsCollector(all_links=rows), _run_async=asyncio.run)
+    LangGraphAgentStrategy._attach_doi_verification(subject, rows)
+
+    assert calls == [f"https://api.crossref.org/works/{doi}"]
+    assert rows[1]["doi"] == doi and rows[1]["title"] == title
+    assert identity_provenance(rows[1])["status"] == "confirmed"
+    assert rows[1]["fetched_content"] == page
+    assert rows[2].get("doi") is None
+
+
 def test_writer_distinguishes_a_bare_identifier_from_confirmed_metadata():
     from research_verify.record_identity import make_record_provenance
 

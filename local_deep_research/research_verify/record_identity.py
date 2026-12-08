@@ -40,7 +40,7 @@ def make_record_provenance(provider, record):
     if provider not in ENDPOINTS or not isinstance(record, dict):
         return None
     ids, record_source, record_type = {}, "", []
-    event_name = ""
+    event_name, primary_url = "", ""
     related_articles = []
     if provider == "europepmc":
         record_id, record_source = str(record.get("id") or ""), str(record.get("source") or "")
@@ -91,6 +91,10 @@ def make_record_provenance(provider, record):
         record_type = [record["type"]] if isinstance(record.get("type"), str) else []
         if isinstance(record.get("event"), dict):
             event_name = _title(record["event"].get("name"))
+        resource = record.get("resource")
+        primary = resource.get("primary") if isinstance(resource, dict) else None
+        if isinstance(primary, dict) and isinstance(primary.get("URL"), str):
+            primary_url = primary["URL"]
         from .source_relations import crossref_relations
         related_articles = crossref_relations(record)
         state = "preprint" if record.get("subtype") == "preprint" else "registered_record"
@@ -118,6 +122,7 @@ def make_record_provenance(provider, record):
             "record_source": record_source, "identifiers": ids, "title": title,
             "record_types": record_type, "record_state": state,
             **({"event_name": event_name} if event_name else {}),
+            **({"primary_url": primary_url} if primary_url else {}),
             **({"related_articles": related_articles} if related_articles else {}),
             "record_sha256": hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
             "scope": "bibliographic_metadata_only"}
