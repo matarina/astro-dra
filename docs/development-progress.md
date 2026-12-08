@@ -1440,3 +1440,11 @@ CRASH-2 的 *Lancet* 刊载在 Europe PMC 和 NLM 原始回执中均有 23–32�
 窗格 1.1 完成客户 04 第 17 项的独立核对。旧报道以疼痛试验支撑足溃疡说法。冻结回放获得疼痛试验摘要后确实写出全体主试验阴性，但最初版本加了“阳性仅见于延展”的断言，原刊还报告 142 人事后组的第 6 月结果。当前 DRA 的 PubMed 取文入口分别用 5.736／7.430 秒取得疼痛与足溃疡两篇原文。随后固定实际校勘写作输入，原只给摘要四份有两份仍写排他断言，补原文但保留旧范围标签为三份，原文和标签同时供给为一份。后者四份均保留全体阴性及中文日期筛选，仍漏掉事后组。教育对照在同样的原刊结果交接后，两份均正确区分即时与一月组间比较。摘要和最终实验各六份写作的调用中位数 18.379／16.017 秒，50,576／58,315 tokens。 [独立审计](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/pane-04.md) · [疼痛原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC8212761/) · [足溃疡原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC10588355/) · [教育原文](https://www.nature.com/articles/s41599-024-03983-6)
 
 04 人工核对稿将疼痛和足溃疡结局分别引用实际试验，保留主试验和两个疼痛子集的适用边界。发布试验另外复现了局部编号冲突。写作者在待核问题中复述资讯页自己的第 19 条参考文献，补入 DRA 来源 [19] 后被误解析为足溃疡引文。审定稿以文字注明资讯页内部编号，并给相应原试验绑定实际引文。该补证用于旧报告校勘，两篇英文原刊均排除在原问题所求的近期中文研究之外。 [审定参考及对应引文](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/04-reviewed-reference/report.md:25)
+
+### 2026-12-09 · 保留作者参考文献编号和报告来源的各自归属
+
+04 的资讯原文第 19 项是 Guo 等，PMID 38896199。原稿用裸方括号复述时，发布器会把同一数字按照 DRA 来源 [19] 链接到 Perin 的足溃疡试验，PMID 37230802。既有 JATS 取文已储存文章自己的引文定位，写作交接未带这些标识。现沿用既有行内代码避免把原编号当报告引文，并只为与当前报告编号重合、且确实出现在可见正文的作者编号补送 DOI 或 PMID。用相同类型的标识核对当前来源，显示匹配的报告来源或同号记录的不同标识。沿用读文笔记额度和发布解析。 [资讯原文书目](https://www.cardio-km.com/index/article/detail?id=15872) · [窗格 1.1 独立审计](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/pane-audit.md)
+
+安装版综合、写作、详细和 Quick 发布配对中，04 两个基线均复现第 19 项错链，候选两份均去掉该错链并保留足溃疡与疼痛两项研究各自的引文。一份仍留下未解析的资讯第 23、24 项。独立南京校园题旧稿两份混用了原文 11、12 与同号报告来源，直接传作者标识的试验仍有一份表达矛盾，增加标识对照后两份均正确区分，并保留仪器和四块样地。客户 01 的两份候选将 Rönnberg 的第 14 项绑定到 PMID 30344519，保留原有单细胞测序和 cDNA 质控的分属。独立教育题保持即时和延迟的比较结果。 [正式配对报告和预算](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/README.md) · [南京原刊](https://pubmed.ncbi.nlm.nih.gov/38332000/) · [Ravindran 原刊](https://pubmed.ncbi.nlm.nih.gov/30344519/)
+
+八组配对各使用八次写作，调用中位数 13.341／11.624 秒，耗用 197,197／198,945 tokens，全部正式配对正常结束。01 较长的原问题写作控制仍有截断，04 输出中的日期误写和“仅延展组有疗效”仍有复现。安装回归候选 552 通过，基线 551 通过，35 项已有失败逐项一致。 [调用统计](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/native-summary.json) · [候选回归日志](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/tree-consistent-installed.log)

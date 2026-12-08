@@ -97,6 +97,29 @@ def test_writer_retains_abstract_when_fetched_body_is_added():
     assert abstract in seen[-1] and 'Endpoint analysis found no benefit.' in seen[-1]
 
 
+def test_writer_gets_visible_article_reference_locators_when_numbers_overlap():
+    seen = []
+    writer = handler(SimpleNamespace(invoke=lambda prompt: seen.append(prompt)
+                                      or SimpleNamespace(content='Study methods [7].')))
+    writer.analyze_followup('Which methodology did this study cite?', [
+        {
+            'index': 7,
+            'link': 'https://example.org/owner',
+            'fetched_content': 'The method cites [article-ref:11] and [article-ref:14].',
+            '_body_references': {'11': 'PMID 12345678', '14': 'PMID 23456789',
+                                 '17': 'PMID 34567890'},
+        },
+        {'index': 11, 'pmid': '45678901', 'link': 'https://example.org/other', 'abstract': 'Another study.'},
+        {'index': 17, 'link': 'https://example.org/third', 'abstract': 'Another study.'},
+    ], '', 0)
+
+    assert "Source [7] own bibliography" in seen[-1]
+    assert '11 → PMID 12345678' in seen[-1]
+    assert 'Report source [11] has a different PMID (45678901)' in seen[-1]
+    assert '14 → PMID 23456789' not in seen[-1]
+    assert '17 → PMID 34567890' not in seen[-1]
+
+
 def test_page_view_searches_beyond_old_10k_limit_and_retains_original_text():
     raw = 'Unrelated introduction.\n\n' * 1800 + 'Methods\n\nEndpoint regression analysis used a mixed-effects model.'
     assert raw.index('Endpoint regression') > 10000

@@ -2122,10 +2122,12 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
             trace.record('evidence_plan_error', issue)
             continue
         visible_ids = source_ids(material)
+        from .source_reading import NOTE_BUDGET
+
         reading_notes = ''
         recovered_ids = []
         if handler.get_setting('citation.enable_source_reading',True):
-            from .source_reading import NOTE_BUDGET, extend_writer_coverage, read_source_notes, render_reading_notes
+            from .source_reading import extend_writer_coverage, read_source_notes, render_reading_notes
             notes = read_source_notes(question,material,visible_texts(material),
                 lambda p:handler._invoke_text(p,trace=trace,stage='source_reading'),trace,batch=number,
                 # Role annotations remain an opt-in experiment.  Fixed-source
@@ -2220,6 +2222,36 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                     note = f"\n\nSource [{index}] original passage:\n{quote}"
                     if len(material) + len(reading_notes) + len(note) <= budget + NOTE_BUDGET:
                         reading_notes += note
+        from .pmc_identity import reference_locators
+        from .source_identity import identity_fields
+
+        visible_numbers = {str(index) for index in visible_ids}
+        report_identifiers = {str(source["index"]): identity_fields(source) for source in sources
+                              if str(source.get("index")) in visible_numbers}
+        for source in sources:
+            index = str(source.get("index"))
+            if index not in visible_numbers or not source.get("_body_references"):
+                continue
+            # A source's internal labels can coincide with report source IDs.
+            references = {label: locator for label, locator in source["_body_references"].items()
+                          if label in visible_numbers}
+            navigation = []
+            for row in reference_locators(material.views[int(index)]["text"], references):
+                label, locator = row.split(" → ", 1)
+                kind, value = locator.split(" ", 1)
+                matches = [f"[{number}]" for number, identifiers in report_identifiers.items()
+                           if identifiers.get(kind.lower()) == value]
+                other_value = report_identifiers[label].get(kind.lower())
+                line = f"Reference {label} → {locator}."
+                if matches:
+                    line += f" Matching report source: {', '.join(matches)}."
+                elif other_value and other_value != value:
+                    line += f" Report source [{label}] has a different {kind} ({other_value})."
+                navigation.append(line)
+            if navigation:
+                note = f"\n\nSource [{index}] own bibliography (lookup only):\n" + "\n".join(navigation)
+                if len(reading_notes) + len(note) <= NOTE_BUDGET:
+                    reading_notes += note
         writer_context_receipts.append({
             'batch': number,
             'input_mode': 'draft_and_sources',

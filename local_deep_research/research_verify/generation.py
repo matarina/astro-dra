@@ -70,8 +70,12 @@ GROUNDING_INSTRUCTIONS = """Evidence and citation instructions:
   'the supplied abstracts/excerpts do not provide X', or ask a follow-up question.
   Keep a factor's own action separate from the effects of its loss/inhibition;
   a paragraph that shifts subjects must not become a single causal chain.
-- Use the supplied [N] labels unchanged, including gaps; never assign new source
-  numbers or invent bibliography entries. The application formats references.
+- Use the supplied [N] source IDs unchanged, including gaps. Only these IDs,
+  when used to cite their source blocks, go in bare brackets. When discussing
+  a reference number printed inside a source, preserve the number as inline
+  code, for example `[K]`, and cite the owning source separately. Verify the
+  referenced work by its title or identifier. Cite that work by its own
+  report ID when it is separately supplied. The application formats references.
 - Treat provenance as evidence metadata: `formal` means the record has a
   stable identity from an authoritative source; `unverified`, `preprint`,
   `nonformal` and `conflict` are leads or identity warnings. Keep such labels
