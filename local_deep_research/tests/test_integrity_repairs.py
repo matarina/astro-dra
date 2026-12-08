@@ -74,6 +74,45 @@ def test_repair_confirmations_defer_only_edits_that_need_evidence(
         )
 
 
+def test_repair_confirmation_sees_only_literal_source_bound_contradicted_clauses():
+    original = "The surveys used two methods jointly in the east and west regions [7]."
+    replacement = "The surveys used different methods in the east and west regions [7]."
+    quote = "Method A was used in the east region and method B in the west region."
+    evidence = format_source_documents([
+        SimpleNamespace(page_content=quote, metadata={"index": index, "title": f"Survey {index}"})
+        for index in (7, 8)
+    ])
+    atom = {
+        "assertion": "used two methods jointly", "claim_value": "methods combined",
+        "result": "contradiction", "source_id": 7, "evidence_quote": quote,
+    }
+    issue = {"statement": original, "replacement": replacement, "status": "contradiction",
+             "source_id": 7, "evidence_quote": quote,
+             "atom_checks": [
+                 atom, {**atom, "assertion": "in the east", "source_id": 8},
+                 {**atom, "assertion": "west regions", "evidence_quote": "not in the source"},
+                 {**atom, "assertion": "a paraphrase that is absent from the report"},
+             ]}
+    prompts = []
+
+    def check(prompt, **kwargs):
+        guidance, payload = prompt.split("\nCandidates:\n", 1)
+        candidates = json.loads(payload)
+        assert "Assess every assertion in the REPLACEMENT independently first" in guidance
+        assert candidates[0]["original_clause_to_check"] == [
+            {"wording": "used two methods jointly", "source_id": 7},
+        ]
+        prompts.append(prompt)
+        return '{"decisions":[{"candidate_index":0,"original_supported":true,"replacement_supported":true,"same_analysis":true}]}'
+
+    result, applied, pending = confirm_repairs(
+        SimpleNamespace(_invoke_text=check), original, [issue], evidence, "Question", DISABLED,
+    )
+    assert result == original
+    assert len(prompts) == 1 and not applied
+    assert [row["status"] for row in pending] == ["repair_not_confirmed"]
+
+
 def test_indexed_issue_date_keeps_available_precision_across_providers():
     from research_verify.evidence_fetch import from_epmc
     from research_verify.record_identity import make_record_provenance

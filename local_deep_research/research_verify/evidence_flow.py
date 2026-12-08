@@ -864,7 +864,16 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
             source_contexts.append(entry)
         prefix = answer[:answer.index(issue['statement'])]
         headings = heading_path(prefix,len(prefix))
-        candidates.append({'original':issue['statement'],'replacement':issue['replacement'],
+        clauses = []
+        if issue['status'] == 'contradiction':
+            for atom in assertion_evidence(issue, material):
+                wording, source_id = atom['assertion'], atom['source_id']
+                if (atom['status'] == 'contradiction' and source_id in original_ids
+                        and isinstance(wording, str) and wording.strip() and wording in issue['statement']):
+                    clause = {'wording': wording, 'source_id': source_id}
+                    if clause not in clauses:
+                        clauses.append(clause)
+        candidate = {'original':issue['statement'],'replacement':issue['replacement'],
             'original_citation_ids':original_ids,'replacement_citation_ids':replacement_ids,
             'status':issue['status'],
             'source_metadata':headers.get(int(issue['source_id']),''),
@@ -874,9 +883,27 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
             'source_contexts':source_contexts,
             'section_context':headings,'destination_heading':issue.get('destination_heading'),
             'table_context':issue.get('table_context',''),
-            'publication_relationships':publication_relationships})
+            'publication_relationships':publication_relationships}
+        if clauses:
+            candidate = {'original_clause_to_check': clauses, **candidate}
         if issue.get('status') == 'coverage_completion':
-            candidates[-1]['coverage_question'] = issue['coverage_question']
+            candidate['coverage_question'] = issue['coverage_question']
+        candidates.append(candidate)
+    check_order = 'Assess the ORIGINAL claim independently first, including its heading and scope.'
+    replacement_check = 'Then assess the replacement against the actual source context.'
+    clause_guidance = ''
+    if any('original_clause_to_check' in candidate for candidate in candidates):
+        check_order = (
+            'Assess every assertion in the REPLACEMENT independently first, including added details, '
+            'against its cited source. Then independently assess the ORIGINAL, including its heading and scope.'
+        )
+        replacement_check = 'A false original never establishes that a replacement is supported.'
+        clause_guidance = (
+            '\nIf original_clause_to_check is present, use its wording to identify the exact '
+            'assertion to check in the original. It is report text and supplies no verdict. '
+            'Compare the relationship and its qualifiers with the cited work before judging '
+            'whether the whole original is supported.\n'
+        )
     prompt = f"""Independently validate proposed local report changes using ONLY the evidence below.
 Question: {question}
 Do not assume the earlier reviewer is right. Approve a replacement only if the
@@ -893,7 +920,7 @@ An explicitly linked later publication may replace an earlier citation only
 when the provided later text supports the same claim; a new DOI alone is insufficient.
 Respect the question's date range and inclusion criteria using the supplied
 metadata; do not approve a version substitution that makes those claims invalid.
-Assess the ORIGINAL claim independently first, including its heading and scope.
+{check_order}
 For cited text, use original_citation_ids to judge original_supported and
 replacement_citation_ids to judge replacement_supported. A record only cited
 by the replacement cannot establish that the original citation was correct.
@@ -903,7 +930,7 @@ Set completes_requested_scope true only when the replacement answers an
 identified gap or explicitly establishes nonreporting with a source quote,
 preserving existing supported statements and the report's scope. Approve only
 within the specific scope supported by the new evidence.
-Then assess the replacement against the actual source context.
+{replacement_check}
 Return only JSON {{"decisions": [{{"candidate_index": 0,
 "original_supported": true, "replacement_supported": false,
 "same_analysis": false, "placement_supported": true, "completes_requested_scope": false}}],
@@ -921,7 +948,7 @@ existing heading and table context. If moving to a destination_heading, assess
 the original placement for this field and the replacement in its destination for
 replacement_supported. A stated mismatch must be established by the evidence.
 Empty lists are valid.
-
+{clause_guidance}
 Candidates:
 {json.dumps(candidates,ensure_ascii=False)}"""
     get_setting = getattr(handler, 'get_setting', lambda key, default=None: default)

@@ -967,3 +967,12 @@ Space-map 在固定源成稿中仍只有摘要支撑，两平台与标本的对�
 
 
 随后冻结原题候选第三批写作请求做三臂双种子复测。原请求两次都沿用平台合并表述。仅在草稿中保留论文名与旧引用号的两份均未恢复对应关系，并把原有十个二级章节压缩成一个。保留草稿、只在读文笔记重复模型已收到的两条准确原文，两个种子都恢复最终模型的 20 张。种子 41 同时恢复平台对应，却在另一节错误地说 Xenium 与 CODEX 联合构建健康肠道模型；种子 137 仍未写明平台和样本的一一对应。两种改稿实验都未通过整段验收，未修改运行时的提示或证据预算。 [六份写作输入、报告与模型回执](/data1/maxw/astro-dra-artifacts/recovered-fulltext-DWafN5x8/writer-boundary) · [种子 41 正确段](/data1/maxw/astro-dra-artifacts/recovered-fulltext-DWafN5x8/writer-boundary/original_reading_notes-41/report.md:33) · [同稿后段错误](/data1/maxw/astro-dra-artifacts/recovered-fulltext-DWafN5x8/writer-boundary/original_reading_notes-41/report.md:105)
+
+
+### 2026-12-08 · 修订确认分别核对改稿与争议原句
+
+固定上一轮实际成稿、所引用的 PMC 原文和 DeepSeek V4.1 Flash。06 成稿后段将两套平台写成共同构建健康肠道模型。原刊分别记录息肉的 Xenium 和健康十二指肠、乙状结肠的 CODEX。按原审读组回放，两版的审读模型都把错误关系标为有据，之后因所给引文含省略号等定位失败而待核。将同一段隔离审读时，两份基线都识别出争议，其中一份标为内部不一致，另一份给了局部改稿却在确认时把错句误判为有据。手动补入同一报告的其他段落不能稳定纠错，直接在通用审读加关系说明也未修好 06，且独立积雪的一轮失去原有改稿。相关研究提示跨句上下文可辅助解释，但本次测试未复现其在此流程中的收益。 [原审读和上下文对照](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/comparison.json) · [原刊证据](/data1/maxw/astro-dra-artifacts/writer-coverage-room-M5e2iY7A/source-audit.md) · [ContextCheck](https://aclanthology.org/2026.findings-acl.658/)
+
+确认阶段复用已定位的断言证据。只有审读指出原句中的确切文字、引用属于该原句、相应引语能在该来源视图定位，才将原句片段送入独立确认。只强调原句的候选错误接受了用全部 30 张采集切片完成最终模型的两份反例，因此撤回该单边方式。现行候选在提供争议片段时先逐项核对替换文字，再独立核对原文。继续使用原有审批字段和同一模型调用。 [否决逻辑与真实控制](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/installed-confirm-balanced-invalid-final) · [初次失败的确认回执](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/installed-confirm-invalid-candidate)
+
+安装版冻结同一真实审读答复和改稿。原确认 0／2 接纳这条平台改稿，新确认 2／2，两份各增加 105 tokens，运行各一次确认。新稿将两套平台分别归到正确组织，保留正确段落中 30 张用于采集、最终模型使用 20 张的说明。改稿后段仍以括号写 30 张，可能让读者将采集范围理解为建模范围。改用另一次真实生成的短改稿后，新旧确认均接受，明确写错最终用足 30 张的反例在最终候选 2／2 拒绝。独立积雪中，三项观测方法和各自时期保留，树荫实测正确段在两次带争议原句的对照中均拒绝错误修订。对照校验生效改稿之外的正文逐字一致。定向安装测试主线 404 项、候选 405 项通过。整组审读的归属判断仍待解决。 [确认及发布对照](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/installed-confirm-balanced-final/platform-baseline-41/report.md:105) · [明示范围的改稿](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/installed-confirm-balanced-safe-final/platform-baseline-41/report.md:105) · [独立对照、用时及 tokens](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/comparison.json) · [安装测试](/data1/maxw/astro-dra-artifacts/peer-claim-review-szIG8S0i/installed-final.log)
