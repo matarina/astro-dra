@@ -224,7 +224,9 @@ def missing_supporting_quotes(ledger, confirmed, views):
     """Supply original assertions lost when a writer view was compacted."""
     receipts = {}
     for index in confirmed:
-        present = views.get(index, {}).get("block", "")
+        if index not in views:
+            continue  # This source was checked for a different writing batch.
+        present = views[index]["block"]
         for assessment in ledger[index]["criteria"].values():
             if assessment["status"] != "supported":
                 continue

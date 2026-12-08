@@ -529,7 +529,7 @@ def test_joint_eligibility_accepts_separate_original_spans_from_the_same_source(
 
     verified = evaluate([first, second])
     assert verified[7]["status"] == "confirmed"
-    assert [row["quote"] for row in missing_supporting_quotes(verified, [7], {})] == [first, second]
+    assert [row["quote"] for row in missing_supporting_quotes(verified, [7], {7: {"block": ""}})] == [first, second]
     assert evaluate([first + " " + second])[7]["status"] == "pending"
     assert evaluate([first, "A quote from a different study."])[7]["status"] == "pending"
 
@@ -538,17 +538,18 @@ def test_write_notes_retain_only_the_missing_verified_eligibility_quotes():
     quote = "Spatial transcriptomics was performed using a Xenium panel."
     record = {"status": "supported", "quote": quote, "source_block_start": 4835}
     ledger = {4: {"criteria": {1: {"status": "unsupported"}, 2: record, 3: record}},
-              5: {"criteria": {2: record}}}
+              5: {"criteria": {2: record}}, 6: {"criteria": {2: record}}}
     views = {4: {"block": "The abstract describes the study."}, 5: {"block": quote}}
-    assert missing_supporting_quotes(ledger, [4, 5], views) == [
+    assert missing_supporting_quotes(ledger, [4, 5, 6], views) == [
         {"source_id": 4, "quote": quote, "source_block_start": 4835}
     ]
     material = format_source_documents([
         SimpleNamespace(page_content=views[4]["block"], metadata={"index": 4, "title": "Study"}),
     ])
-    with_evidence = carry_eligibility_quotes(material, missing_supporting_quotes(ledger, [4], material.views))
+    with_evidence = carry_eligibility_quotes(material, missing_supporting_quotes(ledger, [4, 6], material.views))
     assert quote in with_evidence and quote in with_evidence.views[4]["text"]
     assert with_evidence.views[4]["block"] in with_evidence
+    assert 6 not in with_evidence.views
 
 
 
