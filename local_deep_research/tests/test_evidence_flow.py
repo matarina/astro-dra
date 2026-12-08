@@ -162,6 +162,51 @@ def test_claim_ids_preserve_original_markdown_and_reject_unknown_ids():
                      'status':'internal_inconsistency','statement':'**Observed tissue B** [7].'}]
 
 
+@pytest.mark.parametrize(("failure", "expected"), [
+    (None, "contradiction"),
+    ("structural", "internal_inconsistency"),
+    ("heading", "internal_inconsistency"),
+    ("outside_span", "internal_inconsistency"),
+    ("unlocated_quote", "internal_inconsistency"),
+    ("metadata_only", "internal_inconsistency"),
+    ("uncited_source", "internal_inconsistency"),
+    ("no_replacement", "internal_inconsistency"),
+])
+def test_mixed_structural_review_routes_only_grounded_body_contradictions(failure, expected):
+    statement = "See Section 2. The experiment used a pressure sensor [7]."
+    method = {"assertion": "The experiment used a pressure sensor", "attribute": "method",
+              "result": "contradiction", "source_id": 7, "evidence_quote": "We used tide gauges."}
+    pointer = {"assertion": "See Section 2.", "attribute": "scope", "result": "contradiction",
+               "source_id": 7, "evidence_quote": "We compared hourly values."}
+    issue = {"claim_id": 3, "status": "internal_inconsistency", "evidence_source_id": 7,
+             "atom_checks": [method, pointer], "replacement": "The experiment used tide gauges [7]."}
+    if failure == "structural":
+        issue["atom_checks"] = [pointer]
+    elif failure == "heading":
+        statement = "## " + statement
+    elif failure == "outside_span":
+        method["assertion"] = "A neighbouring paragraph mentions a pressure sensor"
+    elif failure == "unlocated_quote":
+        method["evidence_quote"] = "We used submersible instruments."
+    elif failure == "uncited_source":
+        method["source_id"] = 8
+    elif failure == "no_replacement":
+        issue["replacement"] = None
+    claims = {3: {"text": statement, "source_ids": [7]}}
+    source_texts = {7: "We used tide gauges. We compared hourly values.", 8: "We used tide gauges."}
+    material = {**source_texts, 7: source_texts[7] + "\nCitation metadata: monitoring method unverified."}
+    if failure == "metadata_only":
+        method["evidence_quote"] = "monitoring method unverified."
+    findings = parse_review(json.dumps({"issues": [issue]}), claims, material=material, source_texts=source_texts)
+
+    assert len(findings) == 1
+    assert findings[0]["status"] == expected
+    if expected == "contradiction":
+        assert findings[0]["reviewer_status"] == "internal_inconsistency"
+        assert findings[0]["evidence_sources"] == [{"source_id": 7, "quote": "We used tide gauges."}]
+        assert [atom["assertion"] for atom in findings[0]["atom_checks"]] == [method["assertion"]]
+
+
 def test_metadata_aggregate_repair_accepts_explicit_source_quote_pairs():
     first, second = doc(1, 'First record evidence.'), doc(2, 'Second record evidence.')
     first.metadata['language'] = ['chi']

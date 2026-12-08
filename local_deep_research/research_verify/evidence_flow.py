@@ -252,7 +252,7 @@ def assertion_evidence(issue, material):
                "status": status if offset >= 0 or status == "not_reported" else "unverified"}
 
 
-def parse_review(text, claims=None, *, include_checked=False, material=None):
+def parse_review(text, claims=None, *, include_checked=False, material=None, source_texts=None):
     clean = re.sub(r'^```(?:json)?\s*|\s*```$', '', text.strip(), flags=re.I)
     obj = json.loads(clean)
     if not isinstance(obj,dict) or not isinstance(obj.get('issues'),list):
@@ -279,6 +279,33 @@ def parse_review(text, claims=None, *, include_checked=False, material=None):
             issue = {**issue, 'atom_checks': normalize_atom_checks(issue['atom_checks'])}
         atoms=issue.get('atom_checks')
         conflicts=[a for a in atoms if isinstance(a,dict) and a.get('result')=='contradiction'] if isinstance(atoms,list) else []
+        if (conflicts and issue["status"] == "internal_inconsistency" and source_texts
+                and claims is not None and type(issue.get("claim_id")) is int
+                and isinstance(issue.get("replacement"), str) and issue["replacement"].strip()):
+            claim = claims[issue["claim_id"]]
+            cited = set(claim.get("source_ids", ()))
+            statement = claim.get("text", "")
+            # Structural disagreements remain advisory. A proposed correction
+            # can use the normal confirmation path when a specific cited fact
+            # in the body has a directly located contradiction.
+            grounded = []
+            for atom in conflicts:
+                assertion = atom.get("assertion")
+                if (not cited or statement.lstrip().startswith("#")
+                        or atom.get("attribute_role") in {"scope", "other"}
+                        or not isinstance(assertion, str) or not assertion.strip() or assertion not in statement):
+                    continue
+                pair = {"source_id": atom.get("source_id", atom.get("evidence_source_id", issue.get("evidence_source_id"))),
+                        "quote": atom.get("evidence_quote")}
+                if _located_review_evidence({"evidence_sources": [pair]}, source_texts, cited):
+                    grounded.append((atom, pair))
+            if grounded:
+                issue = {**issue, "reviewer_status": "internal_inconsistency", "status": "contradiction",
+                         "evidence_sources": [pair for _, pair in grounded],
+                         "atom_checks": [atom for atom in atoms
+                                         if not isinstance(atom, dict) or atom.get("result") != "contradiction"
+                                         or any(atom is accepted for accepted, _ in grounded)]}
+                conflicts = [atom for atom, _ in grounded]
         gaps=[a for a in atoms if isinstance(a,dict) and a.get('result')=='not_reported'
               and (a.get('assertion') or a.get('attribute_role') != 'other')
               and ('claim_value' not in a or a['claim_value'] is not None)] if isinstance(atoms,list) else []
@@ -1536,9 +1563,10 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                                               else 'writer_quote_prompt_budget')})
                 break
             shown.update(source_ids(material))
+            source_texts = visible_texts(material)
             headers = visible_headers(material)
             evidence = {index: body + "\n" + headers.get(index, "")
-                        for index, body in visible_texts(material).items()}
+                        for index, body in source_texts.items()}
             issues, checked = [], []
             parts = [(list(claims), prompt)]
             while parts:
@@ -1563,7 +1591,8 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                     'structure_context_truncated': '"kind": "structure_context_truncated"' in part_prompt})
                 try:
                     reply = invoke(part_prompt, trace=trace, stage='native_check')
-                    findings, confirmed = parse_review(reply, part, include_checked=True, material=evidence)
+                    findings, confirmed = parse_review(reply, part, include_checked=True,
+                                                       material=evidence, source_texts=source_texts)
                 except (ModelOutputTruncated, json.JSONDecodeError) as exc:
                     truncated = isinstance(exc, ModelOutputTruncated)
                     event = 'native_check_truncated' if truncated else 'native_check_malformed_json'
