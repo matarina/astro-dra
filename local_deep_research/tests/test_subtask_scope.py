@@ -150,6 +150,64 @@ def test_ordinary_prose_is_not_filtered_by_factual_or_absence_keywords():
     assert prepare_draft_for_writing(draft) == (draft, [])
 
 
+def test_draft_reference_conflict_is_local_to_identified_article():
+    from research_verify.evidence_fetch import from_epmc
+    from research_verify.generation import prepare_draft_for_writing
+
+    registered = dict(from_epmc({"title": "A field study", "source": "MED", "id": "456"}), index=7)
+    correct = dict(from_epmc({"title": "A laboratory study", "source": "MED", "id": "123"}), index=9)
+    draft = (
+        "## Experimental approach\n\n"
+        "**A laboratory study**（PMID: 123）[7]\n\n"
+        "A laboratory calculation was described [7].\n\n"
+        "**A field study** (PMID 456) [7]\n\n"
+        "The registered field study measured rainfall [7].\n\n"
+        "## Related literature\n\n"
+        "The field article also cites an earlier report (PMID 123) [7]."
+    )
+    prepared, notes = prepare_draft_for_writing(draft, [registered, correct])
+    assert "A laboratory calculation was described [9]." in prepared
+    assert prepared[prepared.index("**A field study**"):] == draft[draft.index("**A field study**"):]
+    assert notes == [{"kind": "draft_reference_rebound", "source_ids": [7, 9],
+                      "draft_pmid": "123", "previous_pmid": "456"}]
+    unchanged, unresolved = prepare_draft_for_writing(draft, [registered])
+    assert unchanged == draft and unresolved[0]["kind"] == "draft_reference_conflict"
+    assert prepare_draft_for_writing(draft, [{"index": 7, "pmid": "456"}]) == (draft, [])
+    typo = draft.replace("**A laboratory study**", "**A field study**")
+    assert prepare_draft_for_writing(typo, [registered, correct]) == (typo, [])
+    unrelated = {**correct, "title": "An unrelated paper"}
+    assert prepare_draft_for_writing(draft, [registered, unrelated])[0] == draft
+
+
+def test_writer_gets_the_exact_pubmed_record_for_a_conflicting_draft_reference(monkeypatch):
+    from research_verify.evidence_fetch import EvidenceFetcher, from_epmc
+    from research_verify.evidence_flow import synthesize
+
+    class PubMedReplay(EvidenceFetcher):
+        def read(self, url, *, params, service):
+            assert url.endswith("/efetch.fcgi") and params["id"] == "123" and service == "pubmed"
+            return """<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PMID>
+            <Article><ArticleTitle>A laboratory study</ArticleTitle>
+            <Journal><Title>Lab Journal</Title></Journal>
+            <Abstract><AbstractText>The result was measured in a laboratory.</AbstractText></Abstract>
+            <ArticleDate DateType="Electronic"><Year>2024</Year><Month>05</Month><Day>06</Day></ArticleDate>
+            </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"""
+
+    monkeypatch.setattr("research_verify.evidence_flow.resolve_source_identities", lambda *args, **kwargs: None)
+    monkeypatch.setattr("research_verify.evidence_flow.resolve_versions", lambda *args, **kwargs: None)
+    writer = handler(Capture())
+    writer.evidence_fetcher = PubMedReplay({"search.tool": "pubmed"}, allow_browser=False)
+    old = dict(from_epmc({"title": "A field study", "source": "MED", "id": "456"}), index=7)
+    draft = "## Research\n\n**A laboratory study** (PMID 123) [7]\n\nA measured result [7]."
+    events = {}
+    synthesize(writer, "What was measured?", [old], draft, SimpleNamespace(record=events.__setitem__))
+    prompt, = writer.llm.prompts
+    assert "A measured result [8]." in prompt and "A measured result [7]." not in prompt
+    assert "[8]\nTitle: A laboratory study" in prompt
+    assert "The result was measured in a laboratory." in prompt
+    assert events["draft_reference_lookup"]["acquired"] == [{"pmid": "123", "source_id": "8"}]
+
+
 @pytest.mark.parametrize("annotation", [
     "Interpretation: A measured decrease was reported [17].",
     "**Interpretation:** Could a follow-up experiment distinguish the explanations [17]?",

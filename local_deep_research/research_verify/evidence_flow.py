@@ -1853,6 +1853,36 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     resolve_source_identities(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=12,requests=4),
         required_ids=set(cited_indices(draft)),trace=trace)
     resolve_versions(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=20,requests=4),register=register,trace=trace)
+    from .generation import prepare_draft_for_writing
+
+    prepared_draft, draft_notes = prepare_draft_for_writing(draft, sources)
+    registered_pmids = {str(source.get("pmid")) for source in sources}
+    unmatched_pmids = list(dict.fromkeys(
+        note["draft_pmid"] for note in draft_notes
+        if note["kind"] == "draft_reference_conflict" and note["draft_pmid"] not in registered_pmids
+    ))
+    if unmatched_pmids:
+        from xml.etree.ElementTree import ParseError
+
+        lookup = custom_fetcher or EvidenceFetcher(handler.settings_snapshot, seconds=12, requests=3, allow_browser=False)
+        acquired = []
+        for pmid in unmatched_pmids[:3]:
+            try:
+                record = lookup._lookup_pubmed_record(pmid)
+            except (OSError, ValueError, ParseError):
+                continue
+            if not record or not record.get("abstract"):
+                continue
+            source = register_source(sources, {
+                **record, "link": record["abstract_url"], "content_type": "abstract",
+            }, register=register)
+            acquired.append({"pmid": pmid, "source_id": source["index"]})
+        if acquired:
+            prepared_draft, draft_notes = prepare_draft_for_writing(draft, sources)
+        trace.record("draft_reference_lookup", {"requested_pmids": unmatched_pmids[:3], "acquired": acquired})
+    if draft_notes:
+        trace.record("draft_reference_handoff", {"notes": draft_notes, "draft_sha256": text_digest(draft)})
+    draft = prepared_draft
     cited_body_preparation = {"status": "disabled"}
     from .registration_access import registration_only
     if not registration_only() and handler.get_setting('citation.fetch_cited_source_bodies_before_writing', False):
@@ -1938,17 +1968,17 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     verify_eligibility = bool(journal_selection) or has_eligibility_constraints(plan)
     metric_order = journal_selection.get("order")
     from collections import deque
-    from .generation import EvidenceBudgetExceeded, format_source_documents, format_reading_scope, prepare_draft_for_writing
+    from .generation import EvidenceBudgetExceeded, format_source_documents, format_reading_scope
 
     pending_batches = deque(batches)
     while pending_batches:
         number = len(answers) + 1
         working = pending_batches.popleft()
+        writing_draft, interpretation_notes = prepare_draft_for_writing(working)
         required = required_sources(working,sources)
         total_batches = number + len(pending_batches)
         trace.record('evidence_plan',{'batch':number,'batches':total_batches,'required_ids':sorted(required),
             'unresolved_ids':sorted(required - {int(d.metadata['index']) for d in documents})})
-        writing_draft, interpretation_notes = prepare_draft_for_writing(working)
         trace.record('writer_interpretation_notes', {
             'notes': interpretation_notes,
             'batch': number,

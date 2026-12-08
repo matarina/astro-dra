@@ -139,11 +139,11 @@ READING_SCOPE_INSTRUCTIONS = """Preserve evidence-reading scope during synthesis
 GROUNDING_INSTRUCTIONS += "\n" + READING_SCOPE_INSTRUCTIONS
 
 
-def prepare_draft_for_writing(draft):
-    """Preserve the draft and record explicit annotations without judging them.
+def prepare_draft_for_writing(draft, sources=()):
+    """Preserve draft prose and reconcile direct references to registered PMIDs.
 
     A label does not establish whether a paragraph is factual, speculative or
-    useful. The writer receives its original wording as unverified knowledge.
+    useful. The writer receives the prose as unverified knowledge.
     """
     from .citation_display import cited_indices
     marker = re.compile(r"^\s*(?:\*\*|__)?(?:Interpretation|解读)"
@@ -157,6 +157,76 @@ def prepare_draft_for_writing(draft):
         ids = list(cited_indices(parts[i]))
         notes.append({"original": parts[i], "source_ids": ids, "kind": "draft_annotation",
                       "scientific_status": "unknown"})
+    if sources and "pmid" in draft.casefold():
+        from .report_syntax import citation_spans, layout
+        from .source_identity import identity_provenance
+        from .textutil import normalize_title
+
+        registered = {int(source["index"]): source for source in sources if str(source.get("index")).isdigit()}
+        blocks, bibliography = layout(draft, require_entries=True)
+        headings = [block for block in blocks if block.kind == "heading_candidate"]
+        # A standalone bibliographic line explicitly identifies the article
+        # in a section. Merely mentioning another PMID in prose is allowed.
+        lead_pattern = re.compile(
+            r"^[ \t]*\*\*(?P<label>[^*\r\n]+)\*\*[ \t]*[（(]PMID[ \t]*[:：]?[ \t]*"
+            r"(?P<pmid>[1-9][0-9]*)[ \t]*[)）][ \t]*", re.I | re.M,
+        )
+        for heading, end in reversed(list(zip(headings, [h.start for h in headings[1:]] + [len(draft)]))):
+            if any(heading.end <= entry.start < end for entry in bibliography):
+                continue
+            original = draft[heading.end:end]
+            section = original.lstrip()
+            prefix = original[:len(original) - len(section)]
+            match = lead_pattern.match(section)
+            if not match:
+                continue
+            line = section.splitlines()[0]
+            citations = citation_spans(line)
+            if (len(citations) != 1 or len(citations[0].indices) != 1
+                    or citations[0].start != match.end() or line[citations[0].end:].strip()):
+                continue
+            index = citations[0].indices[0]
+            old_record = registered.get(index)
+            identity = identity_provenance(old_record)
+            actual = identity.get("identifiers", {}).get("pmid")
+            expected = match["pmid"]
+            if identity["status"] != "confirmed" or not actual or actual == expected:
+                continue
+            label = " " + normalize_title(match["label"]) + " "
+            fields = {normalize_title(part) for part in re.split(r"[,，;；]", match["label"])} - {""}
+            matching = []
+            agrees_with_old = False
+            for other_index, record in registered.items():
+                if other_index != index and str(record.get("pmid")) != expected:
+                    continue
+                title = normalize_title(record.get("title"))
+                journal = normalize_title(record.get("journal") or record.get("journal_ref"))
+                if not ((title and f" {title} " in label) or journal in fields):
+                    continue
+                if other_index == index:
+                    agrees_with_old = True
+                    break
+                proof = identity_provenance(record)
+                if proof["status"] == "confirmed" and proof.get("identifiers", {}).get("pmid") == expected:
+                    matching.append(other_index)
+            if agrees_with_old:
+                continue
+            if len(matching) != 1:
+                notes.append({"kind": "draft_reference_conflict", "source_ids": [index],
+                              "draft_pmid": expected, "registered_pmid": actual})
+                continue
+            replacement = matching[0]
+            next_lead = lead_pattern.search(section, len(line))
+            tail = section[next_lead.start():] if next_lead else ""
+            if next_lead:
+                section = section[:next_lead.start()]
+            # Keep compound references and every other source binding intact.
+            for citation in reversed(citation_spans(section)):
+                if citation.indices == (index,):
+                    section = section[:citation.start] + f"[{replacement}]" + section[citation.end:]
+            draft = draft[:heading.end] + prefix + section + tail + draft[end:]
+            notes.append({"kind": "draft_reference_rebound", "source_ids": [index, replacement],
+                          "draft_pmid": expected, "previous_pmid": actual})
     return draft, notes
 
 

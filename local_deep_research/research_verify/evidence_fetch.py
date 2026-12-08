@@ -464,6 +464,17 @@ class EvidenceFetcher:
                   "language": languages[0] if len(languages) == 1 else languages or None,
                   "publication_types": [node.text for node in records[0].findall(
                       "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
+        dates = records[0].findall("MedlineCitation/Article/ArticleDate[@DateType='Electronic']")
+        if len(dates) == 1:
+            parts = [dates[0].findtext(field, "") for field in ("Year", "Month", "Day")]
+            if all(part.isdecimal() for part in parts):
+                record["pubdate"] = f"{parts[0]}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
+        record["record_provenance"] = make_record_provenance("pubmed_efetch", {
+            "uid": pmid, "title": record["title"], "doi": record.get("doi"),
+            "lang": record["language"], "pubtype": record["publication_types"],
+            "articleids": ([{"idtype": "pmc", "value": record["pmcid"]}]
+                           if record.get("pmcid") else []),
+        })
         return record
 
     def source_article(self, source):
@@ -950,16 +961,9 @@ class EvidenceFetcher:
             except (OSError, ValueError, ET.ParseError):
                 indexed = None
             if indexed and indexed["abstract"] and matches_article(identity_fields(indexed)):
-                provenance = make_record_provenance("pubmed_efetch", {
-                    "uid": indexed["pmid"], "title": indexed["title"],
-                    "doi": indexed.get("doi"), "lang": indexed["language"],
-                    "pubtype": indexed["publication_types"],
-                    "articleids": ([{"idtype": "pmc", "value": indexed["pmcid"]}]
-                                   if indexed.get("pmcid") else []),
-                })
                 self.archive_abstract = {
                     "text": indexed["abstract"], "url": indexed["abstract_url"],
-                    "language": indexed["language"], "record_provenance": provenance,
+                    "language": indexed["language"], "record_provenance": indexed["record_provenance"],
                 }
                 self.events.append({"provider": "pubmed", "status": "abstract_retrieved",
                                     "pmid": known["pmid"]})
