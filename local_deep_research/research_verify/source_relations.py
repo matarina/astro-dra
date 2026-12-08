@@ -1,4 +1,4 @@
-"""Carry publisher-supplied notice relationships without scientific inference."""
+"""Carry publisher-deposited document relationships without scientific inference."""
 import re
 
 from .source_identity import identity_fields, identity_provenance
@@ -37,7 +37,7 @@ def pubmed_relations(article):
 
 
 def crossref_relations(record):
-    """Read Crossmark's explicit update relationships for the returned DOI."""
+    """Read publisher-deposited update and peer-review relationships."""
     result = []
     original = (extract_doi(record.get("DOI")) or "").casefold()
     kinds = {
@@ -56,6 +56,14 @@ def crossref_relations(record):
             doi = (extract_doi(item.get("DOI")) or "").casefold()
             if kind and doi and doi != original:
                 result.append({"relation_type": kind[direction], "doi": doi})
+    relation = {"peer-review": "is-review-of", "journal-article": "is-same-as"}.get(str(record.get("type")))
+    if relation and isinstance(record.get("relation"), dict):
+        for item in record["relation"].get(relation) or []:
+            if not isinstance(item, dict) or item.get("id-type") != "doi":
+                continue
+            doi = (extract_doi(item.get("id")) or "").casefold()
+            if doi and doi != original and item.get("asserted-by") == "subject":
+                result.append({"relation_type": _kind(relation), "doi": doi})
     return result
 
 

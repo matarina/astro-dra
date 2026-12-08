@@ -622,6 +622,58 @@ def test_failed_version_lookup_retains_original_evidence_and_explicit_status():
     assert 'not retrieved' in records[0]['version_resolution']
 
 
+@pytest.mark.parametrize("already_registered", (False, True))
+def test_cited_peer_review_passes_separate_reviewed_work_to_writer(already_registered):
+    from research_verify.evidence_flow import required_sources
+    from research_verify.record_identity import make_record_provenance
+    from research_verify.source_identity import document_type
+
+    records = []
+    for index in (1, 2, 3):
+        doi = f"10.1000/review{index}"
+        deposit = {"DOI": doi, "title": [f"Report {index}"], "type": "peer-review",
+                   "relation": {"is-review-of": [{"id": "10.1000/article", "id-type": "doi",
+                                                  "asserted-by": "subject"}]}}
+        records.append({"index": index, "title": f"Report {index}", "doi": doi,
+                        "link": f"https://doi.org/{doi}", "abstract": "Review observations.",
+                        "record_provenance": make_record_provenance("crossref", deposit)})
+    calls = []
+    article = {
+        "DOI": "10.1000/article", "title": ["Original study"], "type": "journal-article",
+        "container-title": ["Example journal"],
+        "abstract": "<p>The original measured outcome.</p>",
+        "published": {"date-parts": [[2025, 5, 2]]},
+    }
+
+    if already_registered:
+        same_work = {**article, "DOI": "10.1000/main",
+                     "relation": {"is-same-as": [{"id": article["DOI"], "id-type": "doi",
+                                                  "asserted-by": "subject"}]}}
+        records.append({
+            "index": 4, "title": "Original study", "doi": same_work["DOI"],
+            "link": "https://doi.org/10.1000/main", "abstract": "The original measured outcome.",
+            "pubdate": "2025-05-02", "record_provenance": make_record_provenance("crossref", same_work),
+        })
+
+    def read(url):
+        calls.append(url)
+        return json.dumps({"message": article})
+
+    fetcher = SimpleNamespace(read=read)
+    resolve_versions(records, fetcher, reviewed_source_ids=(1, 2))
+    resolve_versions(records, fetcher, reviewed_source_ids=(1, 2))
+    assert calls == ([] if already_registered else ["https://api.crossref.org/works/10.1000/article"])
+    assert len(records) == 4 and records[-1]["doi"] == ("10.1000/main" if already_registered else article["DOI"])
+    assert records[-1]["pubdate"] == "2025-05-02"
+    assert document_type(records[0]) == "peer_review_report"
+    assert "publication_versions" not in records[0] and "related_articles" not in records[2]
+    assert required_sources("Reader comments [1].", records) == {1, 4}
+    assert required_sources("Other reader comments [3].", records) == {3}
+    material = format_source_documents(handler(SimpleNamespace())._create_documents(records))
+    assert "Reviewed work source index: [4]" in material
+    assert "The original measured outcome." in material and "Review observations." in material
+
+
 def test_version_repair_requires_the_cited_papers_own_explicit_link():
     docs=[doc(1,'Original unrelated article.'),doc(2,'Earlier version of the method.'),
           doc(3,'Published method identifies spatial patterns.')]

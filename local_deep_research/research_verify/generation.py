@@ -597,6 +597,8 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
         for relation in meta.get("related_articles") or []:
             from .source_relations import notice_url
             identity += f"Publication relation: {relation.get('relation_type')}; {notice_url(relation)}\n"
+            if relation.get("relation_type") == "is_review_of" and relation.get("source_index"):
+                identity += f"Reviewed work source index: [{relation['source_index']}]\n"
         for version in meta.get("publication_versions") or []:
             identity += (f"Related version source index: {version.get('index')}; "
                          f"relation: {version.get('relation_type')}; DOI: {version.get('doi', '')}\n")

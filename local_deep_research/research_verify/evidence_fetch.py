@@ -1,7 +1,7 @@
 """Bounded publication-version and disputed-evidence retrieval, without LLMs.
 
-Only explicit publisher version links are followed. New versions get separate
-source IDs and text; no DOI replacement or silent mixing of text versions.
+Follow explicit publisher relationships. Linked works and different versions
+keep their own source IDs, DOI, and text.
 """
 from __future__ import annotations
 
@@ -1396,7 +1396,68 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
                                  'status': 'preprint_receipt_bound', 'identifiers': proof['identifiers']})
 
 
-def resolve_versions(sources, fetcher, *, register=None, trace=None):
+def resolve_versions(sources, fetcher, *, register=None, trace=None, reviewed_source_ids=()):
+    # Bring in the work explicitly identified by a retrieved review. The
+    # review and the original remain separate source records.
+    reviewed_source_ids = set(reviewed_source_ids)
+    known, aliases = {}, {}
+    for source in sources:
+        proof = identity_provenance(source)
+        if proof["status"] != "confirmed" or not (doi := proof["identifiers"].get("doi")):
+            continue
+        known[doi] = source
+        for relation in proof.get("related_articles") or []:
+            if relation.get("relation_type") == "is_same_as":
+                aliases.setdefault(relation["doi"], []).append(source)
+    attempted = set()
+    for source in list(sources):
+        if int(source["index"]) not in reviewed_source_ids:
+            continue
+        proof = identity_provenance(source)
+        targets = {r["doi"] for r in (proof.get("related_articles") or [])
+                   if r.get("relation_type") == "is_review_of"}
+        if proof.get("provider") != "crossref" or len(targets) != 1:
+            continue
+        doi, = targets
+        target = known.get(doi)
+        equivalent = aliases.get(doi, ())
+        if target is None and len(equivalent) == 1:
+            target, = equivalent
+        if target is None and doi not in attempted and len(attempted) < 2:
+            attempted.add(doi)
+            try:
+                record = json.loads(fetcher.read(
+                    "https://api.crossref.org/works/" + quote(doi, safe="/")
+                )).get("message") or {}
+                receipt = make_record_provenance("crossref", record)
+            except (OSError, ValueError, AttributeError):
+                receipt = None
+            if (receipt and receipt["record_id"] == doi and receipt["title"]
+                    and (record.get("type") == "journal-article" or receipt["record_state"] == "preprint")):
+                abstract = html_text(record.get("abstract"))
+                work = {
+                    "doi": doi, "title": receipt["title"], "link": "https://doi.org/" + doi,
+                    "journal": receipt.get("journal") or "", "record_provenance": receipt,
+                    "content_type": "abstract" if abstract else "metadata", "abstract": abstract,
+                }
+                years = (record.get("published") or {}).get("date-parts") or []
+                if (isinstance(years, list) and len(years) == 1 and isinstance(years[0], list)
+                        and 1 <= len(years[0]) <= 3 and all(type(n) is int for n in years[0])):
+                    year, *parts = years[0]
+                    date = "-".join([str(year), *(f"{part:02}" for part in parts)])
+                    if publication_date_bounds({"pubdate": date}):
+                        work["pubdate"] = date
+                target = register_source(sources, work, register)
+                known[doi] = target
+        if target is not None:
+            relations = [r for r in (source.get("related_articles") or []) if r.get("relation_type") != "is_review_of"]
+            source["related_articles"] = [
+                *relations, {"relation_type": "is_review_of", "doi": doi, "source_index": target["index"]}
+            ]
+        if trace:
+            trace.record("reviewed_publication", {"source_index": source["index"], "doi": doi,
+                         "reviewed_source_index": target["index"] if target is not None else None})
+
     # Title overlap orders bounded metadata lookups only. Only explicit relations
     # and matching identifiers below can establish a published version.
     journal_titles = [set(normalize_title(s.get('title')).split()) for s in sources

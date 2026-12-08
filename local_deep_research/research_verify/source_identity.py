@@ -230,6 +230,8 @@ def document_type(source: dict) -> str:
         return "editorial"
     if types & _REVIEW_TYPES:
         return "review"
+    if "peer-review" in types:
+        return "peer_review_report"
     if types & _SUPPLEMENT_TYPES:
         return "correction_or_erratum"
     if proof.get("record_state") == "preprint" or types & _PREPRINT_TYPES:

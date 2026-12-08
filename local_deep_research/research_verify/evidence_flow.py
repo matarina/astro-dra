@@ -63,6 +63,8 @@ def required_sources(draft, sources):
             required.add(index)
         if index in required:
             required.update(int(v['index']) for v in source.get('publication_versions') or [])
+            required.update(int(r['source_index']) for r in source.get('related_articles') or []
+                            if r.get('relation_type') == 'is_review_of' and r.get('source_index'))
     return required
 
 
@@ -1945,7 +1947,8 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     custom_fetcher = getattr(handler,'evidence_fetcher',None)
     resolve_source_identities(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=12,requests=4),
         required_ids=set(cited_indices(draft)),trace=trace)
-    resolve_versions(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=20,requests=4),register=register,trace=trace)
+    resolve_versions(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=20,requests=4),
+                     register=register,trace=trace,reviewed_source_ids=cited_indices(draft) or registered_ids)
     from .generation import prepare_draft_for_writing
 
     prepared_draft, draft_notes = prepare_draft_for_writing(draft, sources)
