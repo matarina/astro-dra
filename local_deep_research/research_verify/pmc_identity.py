@@ -115,21 +115,27 @@ def _archive_supplements(root, meta, pmcid):
     if not re.fullmatch(r"PMC[0-9]+", pmcid) or not re.fullmatch(re.escape(pmcid) + r"\.[0-9]+", version):
         return None
 
-    def filenames(node):
+    def files_and_captions(node):
         tag = node.tag.rsplit("}", 1)[-1]
         if tag in {"sub-article", "response", "ref-list"}:
             return
         if tag == "supplementary-material":
+            caption = " ".join(xml_text(child).strip() for child in node
+                               if child.tag.rsplit("}", 1)[-1] in {"label", "caption"})
+            caption = " ".join(caption.split())
             for media in node.findall(".//{*}media"):
                 name = media.get("{http://www.w3.org/1999/xlink}href", "")
                 if re.fullmatch(r"[\w.-]+", name):
-                    yield name
+                    yield name, caption
         else:
             for child in node:
-                yield from filenames(child)
+                yield from files_and_captions(child)
 
-    names = list(dict.fromkeys(filenames(root)))
-    return {"version": version, "files": names} if names else None
+    captions = dict(files_and_captions(root))
+    if not captions:
+        return None
+    return {"version": version, "files": list(captions),
+            "captions": {name: caption for name, caption in captions.items() if caption}}
 
 
 def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_refs=False, section_spans=None, reference_lookup=None, metadata=None):

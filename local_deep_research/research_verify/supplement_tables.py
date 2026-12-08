@@ -1,5 +1,6 @@
 """Read bounded table evidence from article-linked supplements."""
 import json
+import re
 from collections import Counter
 from io import BytesIO
 from itertools import islice
@@ -291,7 +292,7 @@ def pdf_supplement_text(raw):
         return ""
 
 
-def archive_document_supplements(client, pmcid, attachments):
+def archive_document_supplements(client, pmcid, attachments, question):
     """Read documents named by the same article version in its JATS supplements."""
     word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -343,6 +344,17 @@ def archive_document_supplements(client, pmcid, attachments):
     names = attachments.get("files") or []
     if any(name.lower().endswith((".xlsx", ".zip")) for name in names):
         return  # Keep the existing spreadsheet route first for mixed supplements.
+    requested = set(re.findall(r"(?<![A-Z0-9])S[0-9]+[A-Z]?(?![A-Z0-9])", question.upper()))
+    if requested:
+        # The publisher's table number is unrelated to the archive filename.
+        # Prefer explicit references before spending the existing file limit.
+        named = set()
+        for name, caption in (attachments.get("captions") or {}).items():
+            label = re.match(r"(?:Supplementary\s+)?Table\s+(S[0-9]+[A-Z]?)\b"
+                             r"|(S[0-9]+[A-Z]?)\s+Table\b", caption, re.I)
+            if label and (label[1] or label[2]).upper() in requested:
+                named.add(name)
+        names = sorted(names, key=lambda name: name not in named)
     for name in names:
         if client.remaining <= 1:
             break

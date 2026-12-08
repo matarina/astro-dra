@@ -95,7 +95,7 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             try:
                 files = ()
                 if pmcid:
-                    files = archive_document_supplements(client, pmcid, attachments)
+                    files = archive_document_supplements(client, pmcid, attachments, question)
                     if review_reread:
                         files = chain(files, client.supplements(pmcid))
                 elif source.get("_body_acquisition") in {"retrieved_publisher_preview", "retrieved_publisher_text"}:

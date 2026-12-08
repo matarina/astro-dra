@@ -35,7 +35,7 @@
 | 编号 | 原稿裁决 | 目前验收状态 |
 | --- | --- | --- |
 | 15 | 成立。至少 16 个英文条目用于正文。 | 已有依据原刊语种的筛选，测过中文原刊的英文题名和英文论文的中文译题。原题全部书目仍须核对。 [原编号审计](/data1/maxw/proj/astro-dra/docs/client-feedback-adipose-diabetes-20261130.md:11) |
-| 16 | 成立。资讯页承担原试验结论，剂量、时间及试验阶段限定不完整。 | 已更正特定的作者编号串号。后续稿区分了 VM202 疼痛与溃疡愈合试验，但“只有延长期”仍遗漏主试验内的事后亚组。 [真实错链回执](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/README.md) · [原试验](https://doi.org/10.1111/cts.12977) |
+| 16 | 成立。资讯页承担原试验结论，剂量、时间及试验阶段限定不完整。 | 已更正特定的作者编号串号。后续稿区分了 VM202 疼痛与溃疡愈合试验。按原刊标签取表的自然定向快测区分了 142 人第 6 月信号、76 人第 9 月信号、500 人主要分析及 101 人延展，八个指定比较与原表相符。终稿解读仍把显著性笼统归于未用加巴喷丁类药物者。通用中文近两年原题未召回 2021 年英文原试验，原题验收仍未完成。 [补表、原稿及实跑回执](/data1/maxw/astro-dra-artifacts/trial-phase-binding-20261209/tables-audit.json) [真实错链回执](/data1/maxw/astro-dra-artifacts/article-reference-namespace-20261209/README.md) · [原试验](https://doi.org/10.1111/cts.12977) |
 | 17 | 二手引用属实。期刊等级偏好与原试验能否支持该句分别判断。 | 该综述引用 2021 年网状 Meta 分析，主清单须遵守语种和时间窗。暂无原题该句到正式成稿的完整回归。 [原引综述](https://pdf.hanspub.org/tcm_2273507.pdf) · [审计](/data1/maxw/proj/astro-dra/docs/client-feedback-adipose-diabetes-20261130.md:12) |
 | 18 | 成立。2024 基层指南正文标识准确，链接实际指向 2026 老年指南。 | 日期允许的指定题名局部回放已改正引用。自然同题的时间窗常把 2024 基层指南排在范围外，该错链未获新终稿验收。 [错链证据](/data1/maxw/astro-dra-artifacts/publication-binding-FWagUKgM/guideline-audit.md) · [校对回放](/data1/maxw/astro-dra-artifacts/main-guideline-scope-Em0Ypm/review.md) |
 | 19 | 成立。作者写 paraptosis，原稿误写 necroptosis 对应机制。 | 同篇英文论文没有进入限定中文的后续答复时，术语问题仍未覆盖。 [原论文](https://pubmed.ncbi.nlm.nih.gov/42921795/) |

@@ -186,7 +186,8 @@ def test_large_single_worksheet_goes_directly_to_passage_selection(monkeypatch):
 
 
 @pytest.mark.parametrize("stage", ("review_targeted_reread", "task_evidence_reread"))
-def test_targeted_article_read_retains_word_table_columns_and_attachment_location(stage):
+@pytest.mark.parametrize("named_table", (False, True))
+def test_targeted_article_read_retains_word_table_columns_and_attachment_location(stage, named_table):
     from io import BytesIO
     from zipfile import ZipFile
 
@@ -205,22 +206,45 @@ def test_targeted_article_read_retains_word_table_columns_and_attachment_locatio
         archive.writestr("word/document.xml", document)
     url = "https://pmc-oa-opendata.s3.amazonaws.com/PMC17.2/table.docx"
     requests = []
+    other_url = url.replace("table.docx", "other.docx")
 
     def read(requested, **kwargs):
         requests.append(requested)
-        return raw.getvalue() if requested == url else b"invalid Word archive"
+        return raw.getvalue() if requested in {url, other_url} else b"invalid Word archive"
 
     client = SimpleNamespace(remaining=5, permit=lambda **kwargs: None, read_bytes=read,
                              supplements=lambda pmcid: iter(()))
     source = {"index": 1, "link": "https://pubmed.ncbi.nlm.nih.gov/12/", "pmcid": "PMC17",
               "fetched_content": "The article reports a follow-up comparison in its supplement.",
               "_archive_supplements": {"version": "PMC17.2", "files": ["damaged.docx", "table.docx"]}}
+    question = "Find the follow-up result"
+    expected = [url.replace("table.docx", "damaged.docx"), url]
+    if named_table:
+        from xml.etree import ElementTree as ET
+
+        from research_verify.pmc_identity import _archive_supplements
+
+        article = ET.fromstring("""
+            <article xmlns:xlink="http://www.w3.org/1999/xlink">
+              <article-meta><article-id pub-id-type="pmcid-ver">PMC17.2</article-id></article-meta>
+              <supplementary-material><caption>Table S10</caption>
+                <media xlink:href="other.docx"/></supplementary-material>
+              <supplementary-material><caption>Table S12</caption>
+                <media xlink:href="alternate.docx"/></supplementary-material>
+              <supplementary-material><label>S1 Table</label><caption>Exposure by visit</caption>
+                <media xlink:href="table.docx"/></supplementary-material>
+            </article>""")
+        source["_archive_supplements"] = _archive_supplements(
+            article, article.find("article-meta"), source["pmcid"]
+        )
+        question = "Find the result in Table S1."
+        expected = [url, other_url]
     trace = SimpleNamespace(record=lambda *args: None)
-    assert gather_evidence(None, [source], [(1, "Find the follow-up result")], trace,
+    assert gather_evidence(None, [source], [(1, question)], trace,
                            stage, fetcher=client, model_passages=False)
 
     table, = [passage for passage in source["_evidence_passages"] if passage["url"] == url]
-    assert requests == [url.replace("table.docx", "damaged.docx"), url]
+    assert requests == expected
     assert "Supplement table. Exposure by visit\n\n| Visit | Exposure arms |  |" in table["text"]
     assert "| Follow-up | 12<br>(9–14) | 18 |" in table["text"]
     assert table["sha256"] == hashlib.sha256(table["text"].encode()).hexdigest()
