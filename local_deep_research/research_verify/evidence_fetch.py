@@ -19,7 +19,7 @@ from .source_identity import identity_fields, identity_provenance, reconcile_ide
 from .publisher_identity import nature_article_slug, normalized_pii, publisher_url_pii, source_piis
 from .textutil import extract_doi, normalize_title, publication_date_bounds
 from .source_relations import epmc_relations
-from .record_identity import bind_record_provenance, make_record_provenance
+from .record_identity import bind_record_provenance, make_record_provenance, pubmed_xml_records
 
 # A challenge page that clears on its own is already retried by the render
 # loop; the click attempt is a second call, so it needs its own budget. The
@@ -443,78 +443,7 @@ class EvidenceFetcher:
         xml = self.read("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi", service="pubmed", params={
             "db": "pubmed", "id": ",".join(pmids), "retmode": "xml",
         })
-        matching = {}
-        duplicates = set()
-        for article in ET.fromstring(xml).findall("./PubmedArticle"):
-            pmid = article.findtext("MedlineCitation/PMID")
-            if pmid not in pmids:
-                continue
-            if pmid in matching:
-                duplicates.add(pmid)
-            matching[pmid] = article
-
-        records = {}
-        for pmid, article in matching.items():
-            if pmid in duplicates:
-                continue
-            values = {}
-            for item in article.findall("PubmedData/ArticleIdList/ArticleId"):
-                kind = item.get("IdType")
-                if kind in {"pii", "pubmed", "pmc", "doi"}:
-                    value = (item.text or "").strip()
-                    if kind == "pii":
-                        value = normalized_pii(value)
-                    elif kind == "doi":
-                        value = value.casefold()
-                    values.setdefault(kind, set()).add(value)
-            if ((pii and values.get("pii") != {pii}) or (doi and values.get("doi") != {doi})
-                    or values.get("pubmed", {pmid}) != {pmid}
-                    or any(len(items) != 1 for items in values.values())):
-                continue
-            ids = identity_fields(dict(pmid=pmid, doi=next(iter(values.get("doi", ())), None),
-                                       pmcid=next(iter(values.get("pmc", ())), None)))
-            sections = article.findall("MedlineCitation/Article/Abstract/AbstractText")
-            abstract = "\n".join((node.get("Label") + ": " if node.get("Label") else "")
-                                 + (xml_text(node) if len(node) else node.text or "") for node in sections).strip()
-            title = article.find("MedlineCitation/Article/ArticleTitle")
-            languages = [node.text for node in article.findall("MedlineCitation/Article/Language") if node.text]
-            record = {**ids, "title": xml_text(title) if title is not None else "",
-                      "abstract": abstract, "abstract_url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-                      "journal": article.findtext("MedlineCitation/Article/Journal/Title"),
-                      "_nlm_journal_id": article.findtext("MedlineCitation/MedlineJournalInfo/NlmUniqueID"),
-                      "language": languages[0] if len(languages) == 1 else languages or None,
-                      "publication_types": [node.text for node in article.findall(
-                          "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
-            pagination = article.find("MedlineCitation/Article/Pagination")
-            if pagination is not None:
-                locator = pagination.findtext("MedlinePgn", "").strip()
-                if not locator and (start_page := pagination.findtext("StartPage", "").strip()):
-                    end_page = pagination.findtext("EndPage", "").strip()
-                    locator = f"{start_page}-{end_page}" if end_page and end_page != start_page else start_page
-                if locator:
-                    record["journal_locator"] = locator
-            dates = article.findall("MedlineCitation/Article/ArticleDate[@DateType='Electronic']")
-            if len(dates) == 1:
-                parts = [dates[0].findtext(field, "") for field in ("Year", "Month", "Day")]
-                if all(part.isdecimal() for part in parts):
-                    record["pubdate"] = f"{parts[0]}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
-            record["publication_years"] = sorted({
-                value for value in [article.findtext("MedlineCitation/Article/Journal/JournalIssue/PubDate/Year"),
-                                    *(node.findtext("Year") for node in dates)]
-                if value and re.fullmatch(r"[0-9]{4}", value)
-            })
-            if not record.get("pubdate") and len(record["publication_years"]) == 1:
-                record["pubdate"] = record["publication_years"][0]
-            record["record_provenance"] = make_record_provenance("pubmed_efetch", {
-                "uid": pmid, "title": record["title"], "doi": record.get("doi"),
-                "fulljournalname": record.get("journal"),
-                "source": article.findtext("MedlineCitation/Article/Journal/ISOAbbreviation"),
-                "lang": record["language"], "pubtype": record["publication_types"],
-                "articleids": ([{"idtype": "pmc", "value": record["pmcid"]}]
-                               if record.get("pmcid") else []),
-            })
-            records[pmid] = record
-        return records
+        return pubmed_xml_records(ET.fromstring(xml), pmids, doi=doi, pii=pii)
 
     def source_article(self, source):
         self._read_until = time.monotonic() + self.seconds_left

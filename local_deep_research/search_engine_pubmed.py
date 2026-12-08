@@ -883,6 +883,27 @@ Topic:
         abstracts = self._get_article_abstracts(pmid_list)
         logger.debug(f"Retrieved {len(abstracts)} abstracts")
 
+        summary_by_pmid = {summary["id"]: summary for summary in summaries if summary.get("title")}
+        missing = set(pmid_list) - summary_by_pmid.keys()
+        cached_xml = getattr(self, "_article_xml_cache", None)
+        if missing and cached_xml is not None and cached_xml[0] == tuple(pmid_list):
+            from research_verify.record_identity import pubmed_xml_records
+
+            # ESummary can fail independently of the EFetch request above.
+            # Preserve the matching bibliographic record already in memory.
+            for pmid, record in pubmed_xml_records(cached_xml[1], missing).items():
+                if not record["title"].strip():
+                    continue
+                summary_by_pmid[pmid] = {
+                    **record, "id": pmid, "link": record["abstract_url"],
+                    "pubdate": record.get("journal_pubdate") or record.get("pubdate"),
+                    "pages": record.get("journal_locator"), "essn": record.get("eissn"),
+                    "pubtype": record["publication_types"],
+                    "lang": [record["language"]] if isinstance(record["language"], str)
+                    else record["language"] or [],
+                }
+            summaries = [summary_by_pmid[pmid] for pmid in pmid_list if pmid in summary_by_pmid]
+
         # Format as previews
         previews = []
         for summary in summaries:

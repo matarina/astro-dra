@@ -47,6 +47,49 @@ def test_pubmed_preview_always_keeps_locator_in_structured_metadata():
     assert preview['abstract'] == QUOTE and 'e035067' not in preview['snippet']
 
 
+def test_pubmed_previews_keep_missing_summaries_from_the_same_efetch_batch():
+    from defusedxml import ElementTree as ET
+    from local_deep_research.web_search_engines.engines.search_engine_pubmed import PubMedSearchEngine
+
+    original = {'id': '12', 'title': 'Existing record', 'link': 'https://pubmed.ncbi.nlm.nih.gov/12/'}
+    article = '''<PubmedArticle><MedlineCitation><PMID>34</PMID><Article>
+      <ArticleTitle>Survey of <i>Spartina</i> marshes</ArticleTitle>
+      <Abstract><AbstractText>Observed sites included tidal creeks.</AbstractText></Abstract>
+      <AuthorList><Author><LastName>Rivera</LastName><Initials>A</Initials></Author></AuthorList>
+      <Journal><ISSN IssnType="Electronic">1234-5678</ISSN><Title>Coastal Studies</Title>
+        <JournalIssue><PubDate><Year>2024</Year><Month>Oct</Month></PubDate></JournalIssue>
+      </Journal></Article></MedlineCitation><PubmedData><ArticleIdList>
+        <ArticleId IdType="pubmed">34</ArticleId><ArticleId IdType="doi">10.1234/estuary</ArticleId>
+      </ArticleIdList></PubmedData></PubmedArticle>'''
+    duplicate = article.replace('>34<', '>78<')
+    unrequested = article.replace('>34<', '>56<')
+    root = ET.fromstring(f'<PubmedArticleSet>{article}{duplicate * 2}{unrequested}</PubmedArticleSet>')
+    requested = ['34', '12', '78']
+    engine = SimpleNamespace(
+        _optimize_query_for_pubmed=lambda query: query,
+        _adaptive_search=lambda query: (requested, 'fixture'),
+        _get_article_summaries=lambda ids: [original],
+        _fetch_article_xml=lambda ids: root,
+        _article_xml_cache=(tuple(requested), root),
+        include_authors_in_context=False, include_journal_in_context=False,
+        include_full_date_in_context=False, include_year_in_context=False,
+        include_citation_in_context=False, include_language_in_context=False,
+        include_publication_type_in_context=False, include_pmid_in_context=False, include_doi_in_context=False,
+    )
+    engine._get_article_abstracts = lambda ids: PubMedSearchEngine._get_article_abstracts(engine, ids)
+
+    matches = PubMedSearchEngine._get_previews(engine, 'coastal marshes')
+
+    assert [match['id'] for match in matches] == ['34', '12']
+    assert matches[1]['title'] == original['title']
+    restored = matches[0]
+    assert restored['title'] == 'Survey of Spartina marshes'
+    assert restored['abstract'] == 'Observed sites included tidal creeks.'
+    assert restored['authors'] == ['Rivera A'] and restored['pubdate'] == '2024 Oct'
+    assert restored['doi'] == '10.1234/estuary' and restored['eissn'] == '1234-5678'
+    assert restored['record_provenance']['endpoint'].endswith('/efetch.fcgi')
+
+
 @pytest.mark.parametrize("options,expected",[
     ({},False),({"get_abstracts":False},True),
     ({"search_snippets_only":True},True),
