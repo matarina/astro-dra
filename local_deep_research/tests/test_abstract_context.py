@@ -15,6 +15,31 @@ from test_runtime_repairs import downloader
 ROOT = Path(__file__).parents[1]
 
 
+@pytest.mark.parametrize(("host", "has_methods", "reports_body"), [
+    ("pmc.ncbi.nlm.nih.gov", False, False),
+    ("pmc.ncbi.nlm.nih.gov", True, True),
+    ("example.com", False, True),
+])
+def test_pmc_preprint_license_record_supplies_only_its_abstract(host, has_methods, reports_body):
+    from research_verify.pmc_identity import publisher_html_view
+
+    abstract = "The authors summarized a survey of shoreline temperatures."
+    paper = "The investigators recorded hourly water temperatures at ten sites."
+    author = "<p>Dr. Catherine Researcher, Coastal Measurement Institute.</p>"
+    notice = ("<section><h2>Full Text Availability</h2>"
+              "<p>The license terms do not permit archiving in PMC.</p></section>")
+    methods = f"<section><h2>Methods</h2><p>{paper}</p></section>" if has_methods else ""
+    html = ("<article><h1>Coastal survey</h1>" + author * 16
+            + '<section class="main-article-body"><section class="abstract">'
+            + f"<h2>Abstract</h2><p>{abstract}</p></section>{methods}{notice}</section></article>")
+    body, summary, _ = publisher_html_view(html, f"https://{host}/articles/PMC1234/")
+
+    assert abstract in summary
+    assert bool(body) is reports_body
+    if has_methods:
+        assert paper in body
+
+
 def documents(count=500, length=1800):
     return [SimpleNamespace(page_content=(f'Original evidence {i}. ' + 'x' * length),
              metadata={'index': i, 'title': f'Paper {i}', 'source': f'https://example.org/{i}',

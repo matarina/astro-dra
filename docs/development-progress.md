@@ -1172,3 +1172,19 @@ Puno 回放的读文模型已经选中作者描述婴儿期用微环境与活动
 将已有的窗外日期判定放到各来源的日期旁，再回放相同写作请求。05 这次两份都把 Massier 留作背景。独立城市气温题中，一份仍把 2015 年 Assen 当成 2018–2024 年间唯一的配对气温研究，另一份在合格栏目内列入该研究，正文又注明其在窗外。四次均完成，20.400–36.415 秒、48,250–58,942 tokens。源内日期标注保留为隔离试验。试验发现的另一处纳入错误是把「影响因子排序」写成「必须有可核实影响因子」，该错误仍待核。 [日期对照](/data1/maxw/astro-dra-artifacts/eligibility-evidence-H5DPFWig/reports) · [Assen 出版记录](https://link.springer.com/article/10.1007/s10661-015-4943-2)
 
 窗格逐条复核四份成稿。可确认的新增覆盖是五篇窗内正式原始论文及两篇已标明状态的预印本。候选 41 保留这七条。候选 137 除把 Massier 计入外，还漏了一篇已确认的预印本。Peters 的原刊与 GEO 共同确认 12 份髌下脂肪垫经 Visium CytAssist，成稿表中使用的 21 例和 82,924 个核属于单核队列，两个分母仍需明确区分。四稿将 SAA1/SAA2 富集归到 Jalkanen，原文还可进一步定位到横结肠脂肪垂。 [窗格逐篇核对](/data1/maxw/astro-dra-artifacts/eligibility-evidence-H5DPFWig/05-report-audit-pane.md) · [Peters 原刊](https://ard.bmj.com/content/early/2024/10/07/ard-2024-225928?versioned=true) · [Jalkanen 原刊](https://pmc.ncbi.nlm.nih.gov/articles/PMC12989110/)
+
+### 2026-12-08 · 已登记条件回传的完整任务对照
+
+基线和回传候选各跑 05 原题、05 改写、03 原题及独立孕期个人 PM₂.₅，共八份完成报告。两臂均使用 DeepSeek V4.1 Flash、三轮搜索、24 条来源登记上限及事实核对。每题的两臂首轮请求哈希一致，候选的两次后续请求均携带已登记条件。八份正文共 408 处链接与各自保存的书目编号、URL 一致，语义归属另逐句核对。 [实跑耗时、来源、调用与链接映射](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/live/natural-audit.json)
+
+05 原题的资格条数为 3／2。候选在结论中把实际用主动脉瘤切片做 Visium HD 的研究移出核心列表，引用仍可用于相邻主题，资格回执却仍判该篇符合，并误确认三篇综述。两份改写均只有一条资格条件，也都把主动脉瘤研究计作直接使用脂肪样本的研究。八份实跑中，05 四份均未取得已知的 Miranda 和 Jalkanen 论文。03 的资格条数 12／4，候选保留联合组学、四类许可平台及原 IF 门槛，成稿纳入数量却由 2 降至 1。独立题两臂保住 Poriborton 三次直接暴露读数，但候选丢失 Puno 已支持的孕期数据，且两臂实际读到的全文不同。候选 440 项安装回归通过，规划回传保留在隔离版本。 [05 原题基线](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/live/baseline/original/output/report.md:21) · [05 原题候选](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/live/candidate/original/output/report.md:30) · [作者的主动脉瘤切片证据](https://www.biorxiv.org/content/10.64898/2026.10.13.758932v1.full) · [窗格独立题复核](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/independent-targets-pane.md)
+
+### 2026-12-08 · PMC 预印本的取文范围保留为摘要
+
+05 原题自然运行中，Dileepan 的 EFetch 正确返回摘要，PMC HTML 也明确标注其许可不提供存档全文。HTML 的通用正文判定却把长作者名单、摘要和许可说明拼成 2,707 字符的正文，取文提前报成功。识别 PMC 主文章区域内只有摘要和官方许可说明的记录，保留原摘要并让现有的其它合法全文路线继续工作。PMC 的预印本收录流程本身区分题录及全文。 [实际取文回执](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/live/candidate/original/output/traces) · [PMC 页面](https://pmc.ncbi.nlm.nih.gov/articles/PMC13778972/) · [NIH 预印本收录说明](https://pmc.ncbi.nlm.nih.gov/about/nihpreprints/)
+
+冻结九张真实 PMC HTML，走同一个安装版取文入口。Dileepan 及独立的脑影像、慢性肾病队列、儿科分类研究由误报正文改为保留摘要。三张已有正确摘要判定的页面保持原摘要，两篇真实全文的解析哈希逐字一致。安装版 442 项回归通过，覆盖长作者名单引发误判、同页有 Methods 时完整保留以及普通出版社页。 [基线取文回执](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/archive-baseline.json) · [修复后取文回执](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/archive-candidate.json) · [安装回归](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/archive-candidate-consistent-installed.log)
+
+对真实 05 原题和改写各用两个种子重放写作，固定问题、其余来源和快照，只用安装版重建该预印本的摘要视图。基线两份将该来源描述为较完整文本或全文节选，候选四份均没有这两种误述，其中两份明确标为摘要。四份候选均保留人网膜内脏脂肪、Visium HD 及正确引文。原题一个种子在开头声称无原始研究，后文仍保留此预印本及其确实做过的实验，因此纳入计数仍需修正。每臂四次写作，基线 16.183–25.076 秒、28,928–40,185 tokens，候选 12.122–22.672 秒、28,153–39,349 tokens。 [真实 05 写作回放及发布结果](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/archive-report-pairs)
+
+独立证据题使用三篇有 PMC 明示预印本标注的真实记录，比较各自设计、队列、结果与读文范围。两臂两种子均保留三篇引用、脑影像的 645 对 645、CKD 队列的 3,588 人及儿科外部验证结果。基线写作者能从许可说明自行判断三篇仅摘要，修复后直接收到正确范围。两次独立基线为 10.682／11.960 秒、5,350／5,491 tokens，候选为 10.352／10.032 秒、4,587／4,552 tokens。 [四份独立报告](/data1/maxw/astro-dra-artifacts/registered-plan-live-8TXSBhMi/archive-independent-typed-pairs) · [脑影像原记录](https://pmc.ncbi.nlm.nih.gov/articles/PMC13086121/) · [肾病队列原记录](https://pmc.ncbi.nlm.nih.gov/articles/PMC11875325/) · [儿科分类原记录](https://pmc.ncbi.nlm.nih.gov/articles/PMC8845429/)

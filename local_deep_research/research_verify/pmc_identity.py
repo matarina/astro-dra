@@ -642,6 +642,19 @@ def publisher_html_view(page, url):
     meta = document.select_one('meta[name="citation_abstract"][content]')
     if len(summary) < 100 and meta is not None:
         summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
+    if summary and urlsplit(url).hostname == "pmc.ncbi.nlm.nih.gov":
+        archive_body = document.select_one("article section.main-article-body")
+        if archive_body is not None:
+            sections = [element for element in archive_body.find_all(recursive=False)
+                        if "abstract" not in element.get("class", ())]
+            if len(sections) == 1 and sections[0].name == "section":
+                heading = sections[0].find("h2", recursive=False)
+                notice = sections[0].get_text(" ", strip=True).casefold()
+                if (heading and heading.get_text(" ", strip=True) == "Full Text Availability"
+                        and "do not permit archiving in pmc" in notice):
+                    # This archive record contains an abstract and an access notice.
+                    # Long bylines can otherwise pass the article text check.
+                    preview = archive_body
     generator = document.select_one('meta[name="generator" i][content]')
     if (full is None and document.select_one('[itemprop="articleBody"], article') is None
             and generator and generator["content"].casefold().split()[:1] == ["dspace"]):
