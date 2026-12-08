@@ -67,6 +67,52 @@ def test_open_locations_resolves_legacy_handle_links_over_https(monkeypatch):
     ]
 
 
+def test_known_doi_keeps_room_for_the_repository_and_its_pdf(monkeypatch):
+    import json
+    from research_verify import article_routes
+
+    doi = "10.1000/field"
+    title = "Ground temperature observations"
+    doi_url = f"https://doi.org/{doi}"
+    location = "https://repository.example.org/items/field"
+    pdf = "https://repository.example.org/bitstreams/field/download"
+    sources = {
+        "elink.fcgi": {"linksets": []},
+        "esummary.fcgi": {"result": {"401": {"uid": "401", "title": title, "articleids": []}}},
+        "https://www.ebi.ac.uk": {"resultList": {"result": []}},
+        "https://api.openalex.org": {"doi": doi_url, "locations": [
+            {"landing_page_url": url, "version": "publishedVersion", "is_oa": True}
+            for url in (doi_url, location)
+        ]},
+        location: (f'<meta name="generator" content="DSpace 7.6">'
+                   f'<meta name="citation_doi" content="{doi}">'
+                   f'<meta name="citation_title" content="{title}">'
+                   f'<meta name="citation_pdf_url" content="{pdf}">'),
+        pdf: "%PDF-1.7",
+    }
+    requested = []
+
+    def get(url, **kwargs):
+        requested.append(url)
+        value = next((body for key, body in sources.items() if key in url), "")
+        data = json.dumps(value) if isinstance(value, dict) else value
+        return SimpleNamespace(status_code=200, url=url, raise_for_status=lambda: None,
+                               iter_content=lambda size: [data.encode()], close=lambda: None)
+
+    def pdf_body(data, *, first_page_matches):
+        assert data.startswith(b"%PDF")
+        assert first_page_matches(f"{title}\n{doi_url}")
+        return "The original results."
+
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr(article_routes, "pdf_body", pdf_body)
+    client = EvidenceFetcher(get=get, requests=5, allow_browser=False)
+    result = client.source_article({"doi": doi, "title": title, "pmid": "401"})
+    assert result["body"] == "The original results."
+    assert len(requested) == 5
+    assert requested[-2:] == [location, pdf]
+
+
 @pytest.mark.parametrize("destination", ["bib23", "bib24", None])
 def test_pdf_keeps_linked_reference_digits_separate(destination):
     from io import BytesIO

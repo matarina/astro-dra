@@ -567,7 +567,11 @@ class EvidenceFetcher:
         if known and not known.get("pmcid"):
             total_deadline = self._read_until
             self._read_until = min(total_deadline, time.monotonic() + min(6, self.seconds_left / 2))
-            self._reserve_requests = min(2, self.remaining // 2)
+            # A DOI lookup can need a repository page and its declared file.
+            self._reserve_requests = (
+                min(3, (self.remaining + 1) // 2) if known.get("doi")
+                else min(2, self.remaining // 2)
+            )
             try:
                 record, summary_title = self._resolve_archive_ids({**source, **known}, known)
             finally:
@@ -657,7 +661,13 @@ class EvidenceFetcher:
                     if version in {"acceptedVersion", "publishedVersion"}:
                         eligible.append((url, version, pdf))
                 alternate_urls.difference_update(canonical_url(url) for url, _, _ in eligible)
-                ordered = sorted(eligible, key=lambda loc: (loc[1] != "publishedVersion", not loc[2]))
+                # A DOI resolver can fall back to the publisher after the
+                # more specific published-version locations have been tried.
+                resolver_key = canonical_url(doi_url)
+                ordered = sorted(eligible, key=lambda loc: (
+                    loc[1] != "publishedVersion", not loc[2],
+                    canonical_url(loc[0]) == resolver_key,
+                ))
                 self.open_article_urls = [url for url, _, pdf in ordered if not pdf]
                 for location in ordered:
                     previous_links = len(linked_views)
