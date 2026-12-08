@@ -442,6 +442,18 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
                                 and len(window) + len(_EXCERPT_BOUNDARY) <= remaining):
                             excerpts += _EXCERPT_BOUNDARY + window
                             remaining -= len(window) + len(_EXCERPT_BOUNDARY)
+                    sections = [span for span in meta.get('_body_sections', ()) if span['path']
+                                and re.search(r'\bmethods?\b|方法', span['path'][0], re.I)]
+                    if sections and remaining > 0:
+                        # Search the article's designated methods using source-language
+                        # terms from its abstract as well as the cited claim text.
+                        body = doc.page_content[sections[0]['start']:sections[-1]['end']]
+                        focused = page_excerpts(body, claim_query + '\n' + abstract, min(6000, remaining),
+                                                compound_terms=compound_terms)
+                        for window in focused.split(_EXCERPT_BOUNDARY):
+                            if window not in excerpts and len(window) + len(_EXCERPT_BOUNDARY) <= remaining:
+                                excerpts += _EXCERPT_BOUNDARY + window
+                                remaining -= len(window) + len(_EXCERPT_BOUNDARY)
                 text += "\n\nADDITIONAL ACQUIRED TEXT (selected excerpts):\n" + excerpts
             scope = "; complete supplied abstract" + ("; additional excerpts" if extra else "")
             view_kind = "abstract_with_excerpts" if extra else "abstract_only"

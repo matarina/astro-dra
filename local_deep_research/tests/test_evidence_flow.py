@@ -31,6 +31,34 @@ def test_html_table_preserves_rows_columns_and_spanned_labels():
     assert '| System A | Probe |' in text and '| System A | Poly(A) |' in text
 
 
+def test_review_keeps_method_excerpt_from_bound_article_sections():
+    from research_verify.evidence_flow import _review_material
+
+    abstract = "The observational survey compared tide gauges across harbour sites."
+    opening = "Background observations describe the coastal survey and environmental differences."
+    closing = "Other analyses describe wave patterns and regional changes in currents."
+    method = "The tide gauges recorded water level every hour. Readings from ships were kept separate."
+    before = "\n\n".join([opening] * 83) + "\n\n"
+    methods = "Methods\n\n" + method
+    body = before + methods + "\n\n" + "\n\n".join([closing] * 153)
+    source = {"index": 7, "title": "Harbour water level survey", "abstract": abstract,
+              "link": "https://example.org/article", "fetched_content": body,
+              "_body_url": "https://example.org/article", "_body_acquisition": "retrieved_full_text",
+              "_body_sections": [{"start": len(before), "end": len(before) + len(methods),
+                                  "path": ["Methods"]}]}
+    reader = handler(None)
+    question = "潮位研究采用哪种测量方式？"
+    claims = {0: {"text": "此研究使用潮位计 [7]。", "source_ids": [7]}}
+    original, _ = _review_material(reader._create_documents([{**source, "_body_sections": []}]),
+                                   question, claims, {7}, 14_000)
+    material, _ = _review_material(reader._create_documents([source]), question, claims, {7}, 14_000)
+
+    assert method not in original.views[7]["text"]
+    assert material.views[7]["text"].startswith(original.views[7]["text"])
+    assert method in material.views[7]["text"]
+    assert len(material) <= 14_000
+
+
 def test_evidence_windows_preserve_headers_of_consecutive_article_tables():
     from research_verify.evidence_selection import select_context_windows
 

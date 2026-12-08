@@ -351,6 +351,12 @@ class BaseCitationHandler(ABC):
                     result["index"] = str(i + nr_of_links + 1)
 
                 content, evidence_type = source_material(result)
+                body = result.get("fetched_content")
+                sections = []
+                if isinstance(body, str) and body and content.endswith(body):
+                    offset = len(content) - len(body)
+                    sections = [{**span, "start": span["start"] + offset, "end": span["end"] + offset}
+                                for span in result.get("_body_sections") or []]
                 browser_access = result.get("_fulltext_access") or {}
                 access_status = browser_access.get("status") if browser_access and not has_article_body(result) else None
                 from research_verify.source_identity import classify_source
@@ -388,6 +394,7 @@ class BaseCitationHandler(ABC):
                             "_jcr_check": result.get("_jcr_check"),
                             "_jcr_checks": result.get("_jcr_checks"),
                             "_evidence_passages": sectioned_passages(result),
+                            "_body_sections": sections,
                             "_body_acquisition": result.get("_body_acquisition"),
                             "_fulltext_access": access_status,
                             "_body_version": result.get("_body_version"),
