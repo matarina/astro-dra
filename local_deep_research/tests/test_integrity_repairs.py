@@ -464,6 +464,36 @@ def test_revision_restores_a_unique_contiguous_quotation_in_its_own_source(forma
         assert result["evidence_sources"] == [{"source_id": 1, "quote": complete}]
 
 
+def test_revision_keeps_separate_passages_overlapping_a_bound_excerpt():
+    from research_verify.writer_revision import revise_finding
+
+    prior = "The coastal stations measured temperature."
+    first = prior + " The inland stations measured humidity."
+    second = "The measurements from the two station networks were analyzed separately."
+    body = first + "\n\n" + second
+    issue = {
+        "status": "contradiction", "statement": "Both networks measured both outcomes together [1].",
+        "source_id": 1, "evidence_quote": [prior, first + " … " + second],
+    }
+
+    def invoke(prompt, **options):
+        packet = json.loads(prompt.rsplit("\n", 1)[1])
+        assert packet["independently_located_additional_passages"] == ["E2", "E3"]
+        assert packet["evidence"] == {
+            "E1": {"source_id": 1, "quote": prior},
+            "E2": {"source_id": 1, "quote": first},
+            "E3": {"source_id": 1, "quote": second},
+        }
+        return json.dumps({
+            "action": "rewrite",
+            "replacement": "The coastal stations measured temperature and the inland stations measured humidity {E2}.",
+        })
+
+    result = revise_finding(issue, {"source_ids": [1]}, {1: body}, "Which outcomes were measured?",
+                            invoke, DISABLED, 2)
+    assert result["evidence_sources"] == [{"source_id": 1, "quote": first}]
+
+
 def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):
     from datetime import UTC, datetime
 
