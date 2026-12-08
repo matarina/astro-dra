@@ -834,3 +834,82 @@ def test_publisher_challenge_page_is_unverified_without_inventing_a_mismatch(mon
     assert [event["status"] for event in client.events][-2:] == [
         "access_challenge", "publisher_browser_candidate",
     ]
+
+
+@pytest.mark.parametrize("mode", ["valid_ranges", "small_ranges", "range_changed", "wrong_article"])
+def test_targeted_reread_can_use_bound_word_supplement_without_body(monkeypatch, mode):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from requests import Response
+
+    from research_verify.record_identity import make_record_provenance
+    from research_verify.task_evidence import gather_evidence
+
+    monkeypatch.setenv("DRA_ARTICLE_ACCESS_AT_REGISTRATION", "1")
+    pii = "S1234567826000010"
+    doi = "10.1016/j.example.2026.100001"
+    article = {
+        "index": 1, "title": "Measured exposure methods", "doi": doi,
+        "link": f"https://doi.org/{doi}",
+        "_body_attempts": [{"status": "full_text_unavailable"}],
+        "record_provenance": make_record_provenance("crossref", {
+            "DOI": "10.1016/j.example.2026.100002" if mode == "wrong_article" else doi,
+            "title": ["Measured exposure methods"], "type": "journal-article",
+            "resource": {"primary": {"URL": f"https://linkinghub.elsevier.com/retrieve/pii/{pii}"}},
+        }),
+    }
+    body = BytesIO()
+    with ZipFile(body, "w") as archive:
+        archive.writestr("word/document.xml", """<w:document
+            xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+                <w:p><w:r><w:t>Table S1. Exposure by visit</w:t></w:r></w:p>
+                <w:tbl>
+                    <w:tr><w:tc><w:p><w:r><w:t>Visit</w:t></w:r></w:p></w:tc>
+                          <w:tc><w:p><w:r><w:t>Observed count</w:t></w:r></w:p></w:tc></w:tr>
+                    <w:tr><w:tc><w:p><w:r><w:t>Follow-up</w:t></w:r></w:p></w:tc>
+                          <w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+            </w:body></w:document>""")
+        archive.writestr("word/media/image.dat", bytes(90_000 if mode == "small_ranges" else 150_000))
+    data = body.getvalue()
+    url = f"https://ars.els-cdn.com/content/image/1-s2.0-{pii}-mmc1.docx"
+    sent = []
+
+    def get(target, *, headers, **kwargs):
+        assert target == url and kwargs["allow_redirects"] is False
+        assert headers["Accept-Encoding"] == "identity"
+        sent.append(headers["Range"])
+        first, last = headers["Range"].removeprefix("bytes=").split("-")
+        start, end = (int(first), int(last)) if first else (len(data) - int(last), len(data) - 1)
+        response = Response()
+        response.status_code = 206
+        response.url = target
+        response.raw = BytesIO(data[start:end + 1])
+        size = len(data) + (mode == "range_changed" and len(sent) > 1)
+        response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        return response
+
+    records = []
+    trace = SimpleNamespace(record=lambda stage, record: records.append((stage, record)))
+    handler = SimpleNamespace(_invoke_text=lambda *a, **k: pytest.fail("Short Word table needs no model"))
+    fetcher = EvidenceFetcher(get=get, requests=5)
+    returned = gather_evidence(handler, [article], [(1, "How many at follow-up?")], trace,
+                               "review_targeted_reread", fetcher=fetcher)
+
+    assert returned is (mode in {"valid_ranges", "small_ranges"})
+    assert article["_body_acquisition"] == "full_text_unavailable"
+    assert "fetched_content" not in article
+    if mode == "wrong_article":
+        assert not sent
+    else:
+        assert len(sent) == 2
+        transferred = sum(event["bytes"] for event in fetcher.events)
+        assert transferred == len(data) if mode == "small_ranges" else transferred < len(data)
+    if returned:
+        passage, = article["_evidence_passages"]
+        assert passage["url"] == url
+        assert "| Follow-up | 12 |" in passage["text"]
+        assert passage["sha256"] == hashlib.sha256(passage["text"].encode()).hexdigest()
+        assert records[-1][1]["status"] == "supplement_acquired"

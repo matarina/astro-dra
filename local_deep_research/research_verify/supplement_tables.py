@@ -292,51 +292,50 @@ def pdf_supplement_text(raw):
         return ""
 
 
-def archive_document_supplements(client, pmcid, attachments, question):
-    """Read documents named by the same article version in its JATS supplements."""
+def _word_tables(archive):
     word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-    def word_tables(raw):
-        def paragraph_text(paragraph):
-            return "".join(node.text or "" for node in paragraph.iter(word + "t"))
+    def paragraph_text(paragraph):
+        return "".join(node.text or "" for node in paragraph.iter(word + "t"))
 
-        with ZipFile(BytesIO(raw)) as archive:
-            entry = archive.getinfo("word/document.xml")
-            if entry.file_size > _MAX_OBJECT:
-                return ""
-            body = ET.fromstring(archive.read(entry)).find(word + "body")
-        if body is None or body.find(word + "tbl") is None:
-            return ""
-        blocks = []
-        for node in body:
-            if node.tag == word + "p":
-                if caption := paragraph_text(node).strip():
-                    blocks.append(caption)
-            elif node.tag == word + "tbl":
-                rows = []
-                for row in node.findall(word + "tr"):
-                    before = row.find(f"{word}trPr/{word}gridBefore")
-                    skipped = int(before.get(word + "val", "0")) if before is not None else 0
-                    cells = [""] * min(128, max(0, skipped))
-                    for cell in row.findall(word + "tc"):
-                        value = "<br>".join(filter(None, (paragraph_text(p).strip()
-                                                           for p in cell.findall(word + "p"))))
-                        span = cell.find(f"{word}tcPr/{word}gridSpan")
-                        width = int(span.get(word + "val", "1")) if span is not None else 1
-                        cells.append(value.replace("|", "\\|"))
-                        cells.extend([""] * min(127, max(0, width - 1)))
-                    if any(cells):
-                        rows.append(cells)
-                if rows and all(len(row) <= 128 for row in rows):
-                    width = max(map(len, rows))
-                    lines = ["| " + " | ".join(row + [""] * (width - len(row))) + " |" for row in rows]
-                    lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
-                    blocks.append("\n".join(lines))
-        if not any(block.startswith("| ") for block in blocks):
-            return ""
-        text = "\n\n".join(blocks)
-        return text if len(text) <= 150_000 else text[:150_000].rsplit("\n", 1)[0]
+    entry = archive.getinfo("word/document.xml")
+    if entry.file_size > _MAX_OBJECT:
+        return ""
+    body = ET.fromstring(archive.read(entry)).find(word + "body")
+    if body is None or body.find(word + "tbl") is None:
+        return ""
+    blocks = []
+    for node in body:
+        if node.tag == word + "p":
+            if caption := paragraph_text(node).strip():
+                blocks.append(caption)
+        elif node.tag == word + "tbl":
+            rows = []
+            for row in node.findall(word + "tr"):
+                before = row.find(f"{word}trPr/{word}gridBefore")
+                skipped = int(before.get(word + "val", "0")) if before is not None else 0
+                cells = [""] * min(128, max(0, skipped))
+                for cell in row.findall(word + "tc"):
+                    value = "<br>".join(filter(None, (paragraph_text(p).strip()
+                                                       for p in cell.findall(word + "p"))))
+                    span = cell.find(f"{word}tcPr/{word}gridSpan")
+                    width = int(span.get(word + "val", "1")) if span is not None else 1
+                    cells.append(value.replace("|", "\\|"))
+                    cells.extend([""] * min(127, max(0, width - 1)))
+                if any(cells):
+                    rows.append(cells)
+            if rows and all(len(row) <= 128 for row in rows):
+                width = max(map(len, rows))
+                lines = ["| " + " | ".join(row + [""] * (width - len(row))) + " |" for row in rows]
+                lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
+                blocks.append("\n".join(lines))
+    if not any(block.startswith("| ") for block in blocks):
+        return ""
+    text = "\n\n".join(blocks)
+    return text if len(text) <= 150_000 else text[:150_000].rsplit("\n", 1)[0]
 
+def archive_document_supplements(client, pmcid, attachments, question):
+    """Read documents named by the same article version in its JATS supplements."""
     version = attachments.get("version", "")
     number = version.removeprefix(str(pmcid).upper() + ".")
     if version == number or not number.isascii() or not number.isdigit():
@@ -366,7 +365,11 @@ def archive_document_supplements(client, pmcid, attachments, question):
             client.permit(engine="pubmed")
             limit = _MAX_OBJECT if suffix == ".docx" else 20_000_000
             raw = client.read_bytes(url, limit=limit, request_seconds=12, service="pubmed")
-            text = word_tables(raw) if suffix == ".docx" else pdf_supplement_text(raw)
+            if suffix == ".docx":
+                with ZipFile(BytesIO(raw)) as package:
+                    text = _word_tables(package)
+            else:
+                text = pdf_supplement_text(raw)
             if text:
                 yield url, text
         except (OSError, ValueError, BadZipFile, KeyError, ET.ParseError):
@@ -374,43 +377,149 @@ def archive_document_supplements(client, pmcid, attachments, question):
 
 
 def publisher_table_supplements(client, source):
-    """Read spreadsheets explicitly linked in the identified article's supplements."""
+    """Read article-bound spreadsheets and Word tables in the existing request budget."""
     from bs4 import BeautifulSoup
     from .pmc_identity import publisher_article_ids
-    from .source_identity import identity_fields
+    from .publisher_identity import publisher_url_pii, source_piis
+    from .record_identity import bind_record_provenance, make_record_provenance
+    from .source_identity import identity_fields, identity_provenance
+
+    def word_document(url):
+        def read_range(request):
+            data = client.read_bytes(url, limit=_MAX_OBJECT, headers={
+                "Range": request, "Accept-Encoding": "identity",
+            })
+            positions = getattr(client, "content_range", None)
+            if positions is None:
+                return 0, len(data), data
+            match = re.fullmatch(r"bytes ([0-9]{1,15})-([0-9]{1,15})/([0-9]{1,15})", positions)
+            if not match:
+                raise ValueError("Invalid Word archive response range")
+            start, end, total = map(int, match.groups())
+            if end >= total or end - start + 1 != len(data):
+                raise ValueError("Incomplete Word archive response range")
+            return start, total, data
+
+        start, total, tail = read_range("bytes=-65557")
+        if start + len(tail) != total:
+            raise ValueError("Word archive directory is incomplete")
+        if 0 < start <= len(tail):
+            offset, actual_total, prefix = read_range(f"bytes=0-{start - 1}")
+            if offset != 0 or actual_total != total or len(prefix) != start:
+                raise ValueError("Word archive range changed during read")
+            start, tail = 0, prefix + tail
+        if start == 0:
+            with ZipFile(BytesIO(tail)) as package:
+                return _word_tables(package)
+
+        class PackageReader:
+            """Expose bounded byte ranges to the standard ZIP reader."""
+
+            def __init__(self):
+                self.position = 0
+                self.blocks = [(start, tail)]
+
+            def tell(self):
+                return self.position
+
+            def seek(self, offset, whence=0):
+                position = (0, self.position, total)[whence] + offset
+                if position < 0:
+                    raise OSError("Negative position in Word archive")
+                self.position = position
+                return position
+
+            def seekable(self):
+                return True
+
+            def read(self, size=-1):
+                first = self.position
+                end = total if size < 0 else min(total, first + size)
+                if end <= first:
+                    return b""
+                for offset, data in self.blocks:
+                    if offset <= first and end <= offset + len(data):
+                        self.position = end
+                        return data[first - offset:end - offset]
+                if end - first > _MAX_OBJECT:
+                    raise ValueError("Word archive member exceeds read limit")
+                stop = min(total, max(end, first + 32768))
+                offset, actual_total, data = read_range(f"bytes={first}-{stop - 1}")
+                if (actual_total != total or offset != first
+                        or len(data) != stop - first):
+                    raise ValueError("Word archive range changed during read")
+                self.blocks.append((offset, data))
+                self.position = end
+                return data[:end - first]
+
+        with ZipFile(PackageReader()) as package:
+            return _word_tables(package)
 
     url = source.get("_body_url")
     known = identity_fields(source)
-    if not url or not known.get("doi") or client.remaining < 2:
-        return
-    page = client.read(url)
-    actual, _ = publisher_article_ids(page)
-    if actual.get("doi") != known["doi"] or any(actual[k] != known[k] for k in known.keys() & actual.keys()):
-        return
-    article = BeautifulSoup(page, "html.parser").find("article")
-    if article is None:
+    doi = known.get("doi")
+    if not doi or client.remaining < 1:
         return
     links = {}
-    for section in article.find_all("section"):
-        if section.find_parent("article") is not article:
-            continue
-        heading = section.find(["h2", "h3", "h4"])
-        if not heading or heading.find_parent("section") is not section:
-            continue
-        if not heading.get_text(" ", strip=True).casefold().startswith(("supplementary", "supplemental", "supporting information")):
-            continue
-        for anchor in section.select("a[href]"):
-            if anchor.find_parent("article") is not article or anchor.find_parent("section") is not section:
+    if url:
+        if client.remaining < 2:
+            return
+        page = client.read(url)
+        actual, _ = publisher_article_ids(page)
+        if actual.get("doi") != known["doi"] or any(actual[k] != known[k] for k in known.keys() & actual.keys()):
+            return
+        article = BeautifulSoup(page, "html.parser").find("article")
+        if article is None:
+            return
+        for section in article.find_all("section"):
+            if section.find_parent("article") is not article:
                 continue
-            target = urljoin(client.final_url or url, anchor["href"])
-            parsed = urlsplit(target)
-            if parsed.scheme in {"https", "http"} and parsed.path.casefold().endswith(".xlsx"):
-                links[target] = None
-    for target in links:
+            heading = section.find(["h2", "h3", "h4"])
+            if not heading or heading.find_parent("section") is not section:
+                continue
+            if not heading.get_text(" ", strip=True).casefold().startswith(("supplementary", "supplemental", "supporting information")):
+                continue
+            for anchor in section.select("a[href]"):
+                if anchor.find_parent("article") is not article or anchor.find_parent("section") is not section:
+                    continue
+                target = urljoin(client.final_url or url, anchor["href"])
+                parsed = urlsplit(target)
+                if parsed.scheme in {"https", "http"} and parsed.path.casefold().endswith((".xlsx", ".docx")):
+                    links[target] = None
+    else:
+        proof = identity_provenance(source)
+        if proof["status"] != "confirmed" or not doi.startswith("10.1016/"):
+            return
+        # The CDN locator must come from an article-bound index record. The
+        # DOI registry need only identify the DOI for its own landing URL.
+        identified = source_piis({}, proof)
+        verified = source.get("_verify") or {}
+        crossref = (verified.get("record_provenance") if verified.get("verified") is True else None)
+        receipts = (source.get("record_provenance"), crossref)
+        for receipt in receipts:
+            if isinstance(receipt, dict) and receipt.get("provider") == "crossref":
+                binding = bind_record_provenance({"title": source.get("title")}, {"doi": doi}, receipt)
+                if binding["status"] == "conflict":
+                    return
+                if binding["status"] == "confirmed" and (pii := publisher_url_pii(receipt.get("primary_url"))):
+                    identified.add(pii)
+        indexed = make_record_provenance("pubmed", getattr(client, "pubmed_summary", None))
+        if indexed and bind_record_provenance(source, known, indexed)["status"] == "confirmed":
+            identified.update(source_piis({}, {"status": "confirmed", **indexed}))
+        if len(identified) != 1 or not source_piis(source, proof) <= identified:
+            return
+        pii, = identified
+        links[f"https://ars.els-cdn.com/content/image/1-s2.0-{pii}-mmc1.docx"] = None
+    # Keep the existing workbook-first behavior when the article links both formats.
+    for target in sorted(links, key=lambda link: not urlsplit(link).path.casefold().endswith(".xlsx")):
         if client.remaining <= 0:
             break
         try:
-            if text := _workbook_text(client.read_bytes(target, limit=_MAX_OBJECT)):
+            if urlsplit(target).path.casefold().endswith(".docx"):
+                text = word_document(target)
+            else:
+                text = _workbook_text(client.read_bytes(target, limit=_MAX_OBJECT))
+            if text:
                 yield target, text
         except (OSError, ValueError, BadZipFile, KeyError, RuntimeError, ET.ParseError):
             continue

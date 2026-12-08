@@ -63,21 +63,15 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
                               _body_references=article.get("references", {}),
                               _archive_supplements=article.get("archive_supplements", {}),
                               _body_sections=article.get("sections", []), _body_pmcid=pmcid, _body_version=article.get("version", "unknown"))
-        if not raw:
-            source["_body_acquisition"] = "full_text_unavailable"
-            abstract = getattr(client, "archive_abstract", None)
-            if abstract and not source.get("abstract"):
-                source.update(abstract=abstract["text"], _abstract_url=abstract["url"])
-                trace.record(stage, dict(receipt, status="abstract_recovered", url=abstract["url"],
-                                         body_status="full_text_unavailable"))
-                return True
-            trace.record(stage, dict(receipt, status="full_text_unavailable"))
-            return False
-        invoke = None
-        if model_passages:
-            invoke = lambda prompt: handler._invoke_text(prompt, trace=trace, stage="passage_selection")
-        passages, status = semantic_passages(raw, question, invoke)
-        passages = [dict(passage, url=url) for passage in passages]
+        passages, status = [], "full_text_unavailable"
+        if raw:
+            invoke = None
+            if model_passages:
+                invoke = lambda prompt: handler._invoke_text(prompt, trace=trace, stage="passage_selection")
+            passages, status = semantic_passages(raw, question, invoke)
+            passages = [dict(passage, url=url) for passage in passages]
+        else:
+            source["_body_acquisition"] = status
         review_reread = stage == "review_targeted_reread"
         attachments = source.get("_archive_supplements") or {}
         if not review_reread and stage == "task_evidence_reread" and len(items) == 1:
@@ -87,7 +81,8 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             attachments = {**attachments, "files": word_files} if word_files else {}
         elif not review_reread:
             attachments = {}
-        if (review_reread or attachments) and hasattr(client, "supplements"):
+        body_missing = not raw and not pmcid and stage in {"task_evidence_reread", "review_targeted_reread"}
+        if (raw and (review_reread or attachments)) or body_missing:
             from itertools import chain, islice
             from .supplement_tables import archive_document_supplements, publisher_table_supplements, supplement_passages
 
@@ -96,9 +91,11 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
                 files = ()
                 if pmcid:
                     files = archive_document_supplements(client, pmcid, attachments, question)
-                    if review_reread:
+                    if review_reread and hasattr(client, "supplements"):
                         files = chain(files, client.supplements(pmcid))
-                elif source.get("_body_acquisition") in {"retrieved_publisher_preview", "retrieved_publisher_text"}:
+                elif hasattr(client, "read_bytes") and (body_missing or source.get("_body_acquisition") in {
+                    "retrieved_publisher_preview", "retrieved_publisher_text"
+                }):
                     files = publisher_table_supplements(client, source)
                 for supplement_url, text in islice(files, 2):
                     supplements, _ = supplement_passages(
@@ -111,7 +108,21 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
             if transport := getattr(client, "events", ())[before:]:
                 receipt["supplement_transport_events"] = transport
 
-        if passages and status in {"screened", "complete_acquired"}:
+        if not raw:
+            abstract = getattr(client, "archive_abstract", None)
+            if (not registered_access or first_targeted_read) and abstract and not source.get("abstract"):
+                source.update(abstract=abstract["text"], _abstract_url=abstract["url"])
+                receipt["abstract_url"] = abstract["url"]
+            if passages:
+                status = "supplement_acquired"
+            elif receipt.get("abstract_url"):
+                trace.record(stage, dict(receipt, status="abstract_recovered", url=receipt["abstract_url"],
+                                         body_status="full_text_unavailable"))
+                return True
+            else:
+                trace.record(stage, dict(receipt, status=status))
+                return False
+        if passages and status in {"screened", "complete_acquired", "supplement_acquired"}:
             passages = [dict(passage, focused_reread=True) for passage in passages]
             source["_focused_reread"] = True
         source["_evidence_passages"] = merge_passages(source.get("_evidence_passages", []), passages)

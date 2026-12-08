@@ -86,6 +86,7 @@ class EvidenceFetcher:
     def read_bytes(self, url, *, params=None, limit=2_000_000, service=None, internal=False,
                    request_seconds=5, headers=None, classify_forbidden=False):
         """Preserve binary primary documents under the same policy and budgets."""
+        self.content_range = None
         if self.remaining <= self._reserve_requests or self.seconds_left <= 0:
             raise TimeoutError("Evidence retrieval budget exhausted")
         started = time.monotonic()
@@ -163,7 +164,11 @@ class EvidenceFetcher:
                 self.events.append({'host': urlsplit(url).hostname, 'status': 'access_denied',
                                     'http_status': 403, 'classification_sample': True})
             else:
-                self.events.append({'host':urlsplit(url).hostname,'status':'retrieved','bytes':size})
+                event = {'host':urlsplit(url).hostname,'status':'retrieved','bytes':size}
+                if response.status_code == 206:
+                    self.content_range = response_headers.get("Content-Range", "")
+                    event["content_range"] = self.content_range
+                self.events.append(event)
             return b''.join(chunks)
         except Exception as exc:
             status = getattr(getattr(exc, 'response', None), 'status_code', None)
