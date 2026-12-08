@@ -659,7 +659,11 @@ class EvidenceFetcher:
                 alternate_urls.difference_update(canonical_url(url) for url, _, _ in eligible)
                 ordered = sorted(eligible, key=lambda loc: (loc[1] != "publishedVersion", not loc[2]))
                 self.open_article_urls = [url for url, _, pdf in ordered if not pdf]
-                yield from ordered
+                for location in ordered:
+                    previous_links = len(linked_views)
+                    yield location
+                    if location[1] == "publishedVersion":
+                        yield from (item for item in linked_views[previous_links:] if item[1] == "linked_pdf")
             for item in (
                 (record or {}).get("fullTextUrlList", {}).get("fullTextUrl", [])
             ):
@@ -731,7 +735,8 @@ class EvidenceFetcher:
                 sibling = sciencedirect_view(final_url)
                 for link in [sibling, *links]:
                     if link:
-                        is_pdf = urlsplit(link).path.lower().endswith(".pdf")
+                        path = urlsplit(link).path.lower()
+                        is_pdf = path.endswith(".pdf") or (path.startswith("/bitstreams/") and path.endswith("/download"))
                         linked_views.append((link, "linked_pdf" if is_pdf else version, is_pdf))
                 self.events.append({"url": final_url, "status": "abstract_view",
                                     "fulltext_links": len(links)})

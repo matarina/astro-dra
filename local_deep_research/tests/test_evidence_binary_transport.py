@@ -39,3 +39,89 @@ def test_encoded_content_length_does_not_replace_the_streaming_size_check():
                                raise_for_status=lambda: None, iter_content=lambda size: [b"data"], close=lambda: None)
     fetch = EvidenceFetcher(get=lambda *args, **kwargs: response)
     assert fetch.read_bytes("https://example.org/attachment.txt", limit=4) == b"data"
+
+
+@pytest.mark.parametrize("destination", ["bib23", "bib24", None])
+def test_pdf_keeps_linked_reference_digits_separate(destination):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject
+    from pypdf.generic import RectangleObject, TextStringObject
+    from research_verify.article_routes import pdf_body
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=300)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 10 25 Td (Sensor23 at site12.) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    if destination is not None:
+        entry = DictionaryObject({
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Link"),
+            NameObject("/Rect"): RectangleObject([48, 23, 62, 38]),
+            NameObject("/Dest"): TextStringObject(destination),
+        })
+        page[NameObject("/Annots")] = ArrayObject([writer._add_object(entry)])
+        writer.add_named_destination(destination, page_number=0)
+    raw = BytesIO()
+    writer.write(raw)
+
+    original = "Sensor23 at site12."
+    expected = "Sensor [article-ref:23] at site12." if destination == "bib23" else original
+    assert pdf_body(raw.getvalue(), first_page_matches=lambda text: text.strip() == original) == expected
+
+
+@pytest.mark.parametrize("case", ["matching_file", "wrong_paper", "different_origin"])
+def test_dspace_catalogue_follows_its_declared_pdf_with_article_identity(monkeypatch, case):
+    from research_verify import article_routes
+
+    doi = "10.1000/field"
+    title = "Ground temperature observations"
+    url = "https://repository.example.org/items/field"
+    file = "https://repository.example.org/bitstreams/sample/download"
+    href = "https://unrelated.example.org/report.pdf" if case == "different_origin" else file
+    page = (f'<meta name="Generator" content="DSpace 7.6">'
+            f'<meta name="citation_doi" content="{doi}">'
+            f'<meta name="citation_title" content="{title}">'
+            f'<meta name="citation_pdf_url" content="{href}">'
+            '<main><p>Catalogue item. Download the full article.</p></main>')
+    monkeypatch.setattr(article_routes, "open_locations", lambda *_: [(url, "publishedVersion", False)])
+    client = EvidenceFetcher(allow_browser=False, browser_interactions=False)
+
+    def read(url_to_read, **kwargs):
+        if url_to_read != url:
+            raise TimeoutError("No publisher response")
+        client.final_url = url
+        return page
+
+    file_requests = []
+
+    def read_bytes(file_to_read, **kwargs):
+        file_requests.append(file_to_read)
+        client.final_url = file_to_read
+        return b"%PDF-1.7"
+
+    def pdf_body(raw, *, first_page_matches=None):
+        assert first_page_matches is not None
+        line = f"{title}\nhttps://doi.org/{doi if case == 'matching_file' else '10.1000/other'}"
+        return "The original results." if first_page_matches(line) else None
+
+    monkeypatch.setattr(client, "read", read)
+    monkeypatch.setattr(client, "read_bytes", read_bytes)
+    monkeypatch.setattr(article_routes, "pdf_body", pdf_body)
+    result = client.source_article({"doi": doi, "title": title})
+
+    assert file_requests == ([] if case == "different_origin" else [file])
+    if case == "matching_file":
+        assert result["body"] == "The original results."
+        assert result["url"] == file
+    else:
+        assert result is None

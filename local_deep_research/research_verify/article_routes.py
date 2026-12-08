@@ -173,21 +173,90 @@ def elsevier_body(client, doi):
 def pdf_body(raw, *, first_page_matches=None):
     if not raw.startswith(b"%PDF-"):
         return None
+    from collections import Counter
+    from contextlib import ExitStack
     from io import BytesIO
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
 
+    def mark_references(text, page, destinations, joined_numbers):
+        links = []
+        for annotation in page.annots:
+            data = annotation["data"]
+            if getattr(data.get("Subtype"), "name", None) != "Link":
+                continue
+            action = data.get("A") or {}
+            target = data.get("Dest")
+            if target is None and getattr(action.get("S"), "name", None) == "GoTo":
+                target = action.get("D")
+            if isinstance(target, bytes):
+                encoding = "utf-16" if target.startswith((b"\xff\xfe", b"\xfe\xff")) else "ascii"
+                target = target.decode(encoding, errors="replace")
+            if isinstance(target, str) and (number := destinations.get(target)) in joined_numbers:
+                links.append((annotation, number))
+        if not links:
+            return text
+
+        words = page.extract_words(return_chars=True)
+        occurrences = Counter(word["text"] for word in words)
+        for word in words:
+            token = word["text"]
+            if occurrences[token] != 1:
+                continue
+            for link, number in links:
+                if (word["x1"] <= link["x0"] or word["x0"] >= link["x1"]
+                        or word["bottom"] <= link["top"] or word["top"] >= link["bottom"]):
+                    continue
+                glyphs = word["chars"]
+                inside = [i for i, char in enumerate(glyphs)
+                          if link["x0"] <= (char["x0"] + char["x1"]) / 2 <= link["x1"]
+                          and link["top"] <= (char["top"] + char["bottom"]) / 2 <= link["bottom"]]
+                if not inside or inside[0] == 0:
+                    continue
+                start, stop = inside[0], inside[-1] + 1
+                if ("".join(char["text"] for char in glyphs) != token or inside != list(range(start, stop))
+                        or token[start:stop] != number or not token[start - 1].isalpha()
+                        or (stop < len(token) and token[stop].isalnum())):
+                    continue
+                pattern = re.compile(r"(?<!\w)" + re.escape(token) + r"(?!\w)")
+                if len(pattern.findall(text)) == 1:
+                    replacement = f"{token[:start]} [article-ref:{number}]{token[stop:]}"
+                    text = pattern.sub(lambda _: replacement, text)
+                    break
+        return text
+
     try:
         document = PdfReader(BytesIO(raw))
         parts, size = [], 0
-        for index, page in enumerate(document.pages):
-            text = page.extract_text() or ""
-            if index == 0 and first_page_matches is not None and not first_page_matches(text):
-                return None
-            parts.append(text)
-            size += len(text)
-            if size >= 500_000:
-                break
+        with ExitStack() as resources:
+            layout = None
+            destinations = None
+            for index, page in enumerate(document.pages):
+                text = page.extract_text() or ""
+                if index == 0 and first_page_matches is not None and not first_page_matches(text):
+                    return None
+                if page.get("/Annots"):
+                    joined_numbers = set(re.findall(r"(?<=[^\W\d_])[0-9]+(?![^\W_])", text))
+                    if joined_numbers:
+                        try:
+                            if destinations is None:
+                                destinations = {}
+                                reference = re.compile(r"(?:^bib|^bm_CR|\.ref)0*([1-9][0-9]*)$", re.I)
+                                destinations = {name: match[1] for name in document.named_destinations
+                                                if (match := reference.search(name))}
+                            if joined_numbers.intersection(destinations.values()):
+                                if layout is None:
+                                    import pdfplumber
+
+                                    layout = resources.enter_context(pdfplumber.open(BytesIO(raw)))
+                                text = mark_references(text, layout.pages[index], destinations, joined_numbers)
+                        except Exception:
+                            # Link geometry is optional. Keep the text if it cannot be resolved.
+                            pass
+                parts.append(text)
+                size += len(text)
+                if size >= 500_000:
+                    break
         return "\n\n".join(parts).strip()[:500_000] or None
     except (OSError, ValueError, PyPdfError):
         return None

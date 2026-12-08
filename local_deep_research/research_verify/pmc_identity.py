@@ -636,6 +636,19 @@ def publisher_html_view(page, url):
     meta = document.select_one('meta[name="citation_abstract"][content]')
     if len(summary) < 100 and meta is not None:
         summary = BeautifulSoup(meta["content"], "html.parser").get_text(" ", strip=True)
+    generator = document.select_one('meta[name="generator" i][content]')
+    if (full is None and document.select_one('[itemprop="articleBody"], article') is None
+            and generator and generator["content"].casefold().split()[:1] == ["dspace"]):
+        # A DSpace item identifies a publication, but its page is a catalogue
+        # record. Follow its declared article file through the PDF identity check.
+        declared = document.select_one('meta[name="citation_pdf_url" i][content]')
+        links = []
+        if declared:
+            target = urlsplit(urljoin(url, declared["content"]))
+            if target.scheme == "https" and target.netloc == urlsplit(url).netloc and target.geturl() != url:
+                links.append(target._replace(fragment="").geturl())
+        dc_abstract = document.select_one('meta[name="dcterms.abstract" i][content]')
+        return "", summary or (dc_abstract["content"].strip() if dc_abstract else ""), links
     body = ""
     if full is not None:
         for section in full.select(".ref-list, .references, nav, footer"):
