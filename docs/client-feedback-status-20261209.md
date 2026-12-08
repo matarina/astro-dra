@@ -49,7 +49,7 @@
 | 22 | 四组疑似重复中三组是同文。Bäckdahl 原文和 Langin 评论应分别保留。 | 固定发布回放覆盖别名合并。自然原题和改写分别有单一出版编号，尚未在同次运行见到三对别名同时进入来源池。 [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:15) |
 | 23 | 成立。hEOS 的末端轨迹特征被归给内皮。 | 定向回放两次修正该术语且保留正确对照。六轮自然原题也给出处和轨迹末端含义，但未分清 bulk 人数、单核数和空间数据的来源。 [作者记录](https://pubmed.ncbi.nlm.nih.gov/42107509/) [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:19) |
 | 24 | 成立。同一论文被写成三种刊名，客户替代题录的年份也有误。正式记录为 Cells 2026, 15(18), 1645。 | Quick 与详细发布固定回放校正表中刊名并保留引用。原题和改写的自然报告均正确写 Cells、2026。客户原报告的两个正文错段未作同段自动修订验收。 [原刊](https://www.mdpi.com/2073-4409/15/18/1645) [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:25) |
-| 25 | 成立。Jalkanen 2026 的研究被归为 Bäckdahl 2022。 | 后续自然稿恢复书目。同题写作已收到横结肠脂肪垂原文，模型仍写成附睾，另有改写写成阑尾脂垂，且把相应富集结果归错。 [作者方法](https://pmc.ncbi.nlm.nih.gov/articles/PMC12989110/pdf/#page=11) [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:31) |
+| 25 | 成立。Jalkanen 2026 的研究被归为 Bäckdahl 2022。 | 后续自然稿恢复书目。同题写作已收到横结肠脂肪垂原文，模型仍写成附睾，另有改写写成阑尾脂垂，且把相应富集结果归错。附原词的两种写作试验和定向审读均未恢复正确部位，已保留人工参考稿。 [回放和参考稿](/data1/maxw/astro-dra-artifacts/source-terms-20261209/result.md) · [作者方法](https://pmc.ncbi.nlm.nih.gov/articles/PMC12989110/pdf/#page=11) [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:31) |
 | 26 | 成立。Miranda 的腹部皮下脂肪被扩大到内脏。 | 自然原题和改写已有正例，把皮下取材、总图谱、主要单核比较和空间子集分开。另有自然成稿把约 25,000 个空间细胞写成每组数量，仍有回归。 [原刊](https://www.nature.com/articles/s41586-025-09233-2) [可复核明细](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/pane-05.md:37) |
 
 ## 06 Xenium
