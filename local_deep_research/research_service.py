@@ -408,7 +408,7 @@ def _compact_citations(
                if isinstance(source, dict)]
     lookup = SourceLookup(records)
     reconciled = SourceLookup(reconcile_identities(records))
-    citations = citation_spans(answer, require_entries=True)
+    citations = citation_spans(answer, require_entries=True, include_table_headers=True)
     order = dict.fromkeys(i for citation in citations for i in citation.indices)
     unresolved = {i for i in order if lookup.find_by_index(i) is None}
     cited = order.keys() - unresolved

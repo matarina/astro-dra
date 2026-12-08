@@ -108,7 +108,8 @@ def _bibliography(report, start, heading_end, limit, *, fullwidth_brackets):
         return Bibliography(start, heading_end, end)
 
 
-def layout(report, *, include_env=False, require_entries=False, fullwidth_brackets=True):
+def layout(report, *, include_env=False, require_entries=False, fullwidth_brackets=True,
+           include_table_headers=False):
     """Return leaf-block spans and conventional bibliography sections."""
     md = _parser()
     env = {}
@@ -161,6 +162,8 @@ def layout(report, *, include_env=False, require_entries=False, fullwidth_bracke
             start, end = (offsets[n] for n in token.map)
             if tokens[i-1].type == "thead_open":
                 table_header = report[start:end].strip()
+                if include_table_headers and skipped is None:
+                    blocks.append(Block(start, end, "table_header"))
             elif skipped is None:
                 blocks.append(Block(start, end, "table_candidate", table_header))
         elif token.type in {"inline", "html_block"} and token.map and not table_depth:
@@ -298,9 +301,9 @@ def citations_in(text, env=None, *, extended=False, expand_ranges=True, expand_m
 
 
 def citation_spans(report, *, require_entries=False, expand_ranges=True, expand_mixed=True,
-                   wrapped_url_citations="enclosing", fullwidth_brackets=True):
+                   wrapped_url_citations="enclosing", fullwidth_brackets=True, include_table_headers=False):
     blocks, _, env = layout(report, include_env=True, require_entries=require_entries,
-                            fullwidth_brackets=fullwidth_brackets)
+                            fullwidth_brackets=fullwidth_brackets, include_table_headers=include_table_headers)
     return [Citation(block.start+c.start, block.start+c.end, c.indices)
             for block in blocks for c in citations_in(
                 report[block.start:block.end], env, extended=require_entries,

@@ -134,6 +134,39 @@ def test_mixed_reference_lists_preserve_literals_and_legacy_reports(group):
     assert validate_publication(old.content, old.metadata()) == old
 
 
+def test_table_header_citations_share_publication_numbering_and_keep_old_reports_readable():
+    from local_deep_research.text_optimization import CitationFormatter, CitationMode
+    from local_deep_research.web.services.research_service import _compact_citations
+    from research_verify.publication import _publish_report
+
+    body = ("Summary from the field survey [9].\n\n"
+            "| Estimate | Secondary dataset [7] | Unresolved [2] | Code `[31]` |\n"
+            "| --- | --- | --- | --- |\n"
+            "| Observed [9] | 18 | Unknown | bytes |")
+    urls = {9: "https://example.org/articles/9", 7: "https://example.org/articles/7"}
+    sources = [dict(source(i), doi="", link=url) for i, url in urls.items()]
+    expected = ("Summary from the field survey [[1]](https://example.org/articles/9).\n\n"
+                "| Estimate | Secondary dataset [[3]](https://example.org/articles/7) | Unresolved [2] | Code `[31]` |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Observed [[1]](https://example.org/articles/9) | 18 | Unknown | bytes |")
+
+    result = publish_report(body, sources)
+    assert result.content == expected and result.report_body == body
+    assert [(s.index, s.original_indices, s.url) for s in result.sources] == [(1, [9], urls[9]), (3, [7], urls[7])]
+    assert result.warnings == ["unresolved_citation:2"]
+    assert validate_publication(result.content, result.metadata()) == result
+
+    quick_body, quick_sources = _compact_citations(
+        body, sources, CitationFormatter(mode=CitationMode.NUMBER_HYPERLINKS),
+    )
+    assert quick_body == expected
+    assert [s["index"] for s in quick_sources] == ["1", "3"]
+
+    old = _publish_report(body, sources, _schema_version="2.9")
+    assert "Secondary dataset [7]" in old.content
+    assert validate_publication(old.content, old.metadata()) == old
+
+
 def test_fullwidth_citations_retain_original_targets_after_numbering():
     from research_verify.evidence_flow import review_units
     from research_verify.publication import _publish_report
