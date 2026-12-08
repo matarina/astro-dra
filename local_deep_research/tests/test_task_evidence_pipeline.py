@@ -579,6 +579,46 @@ def test_joint_eligibility_accepts_separate_original_spans_from_the_same_source(
     assert evaluate([first, "A quote from a different study."])[7]["status"] == "pending"
 
 
+@pytest.mark.parametrize("case", ["wrapped_pdf", "ambiguous", "separate_paragraphs", "different_value", "html"])
+def test_eligibility_uses_only_unique_original_pdf_line_wraps(case):
+    first = "The study monitored two sites."
+    original = "It measured air temperature at two\nseparate locations."
+    quote = original.replace("\n", " ")
+    if case == "separate_paragraphs":
+        original = original.replace("\n", "\n\n")
+    if case == "different_value":
+        quote = quote.replace("two", "three")
+    body = first + "\n\n" + original
+    if case == "ambiguous":
+        body += "\n\n" + original
+    acquisition = "retrieved_publisher_text" if case == "html" else "retrieved_repository_pdf"
+    source = {"index": 7, "fetched_content": body, "_body_acquisition": acquisition}
+    document = SimpleNamespace(metadata={"index": 7}, page_content=body)
+    plan = {"eligibility": [{"criterion": "Includes measured air temperatures at two sites"}]}
+    prompts = []
+
+    def respond(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps({"checks": [
+            {"source_id": 7, "criterion_id": 1, "status": "supported", "quotes": [first, quote]},
+        ]})
+
+    ledger = assess_eligibility(SimpleNamespace(_invoke_text=respond), plan, [document], [source],
+                                SimpleNamespace(record=lambda *args: None), {7})
+    assert len(prompts) == 1
+    record = ledger[7]
+    if case != "wrapped_pdf":
+        assert record["status"] == "pending"
+        assert not record["criteria"]
+        return
+    assert record["status"] == "confirmed"
+    recovered, = record["criteria"][1]["additional_evidence"]
+    block = prompts[0].split("\nSources:\n", 1)[1]
+    start = recovered["source_block_start"]
+    assert recovered["quote"] == original
+    assert block[start:start + len(original)] == original
+
+
 def test_write_notes_retain_only_the_missing_verified_eligibility_quotes():
     quote = "Spatial transcriptomics was performed using a Xenium panel."
     record = {"status": "supported", "quote": quote, "source_block_start": 4835}

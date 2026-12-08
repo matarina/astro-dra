@@ -18,6 +18,7 @@ def has_eligibility_constraints(plan):
 
 
 def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, *, journal_selection=None):
+    from .evidence import Artifact, Chunk, locate_quote
     from .generation import _source_blocks
 
     # A single sentence can establish several independent requirements.
@@ -95,6 +96,10 @@ def assess_eligibility(handler, plan, documents, sources, trace, candidate_ids, 
     if not reviewable or not criteria:
         trace.record("task_eligibility", {"sources": ledger})
         return ledger
+    pdf_bodies = {int(source["index"]): body for source in sources
+                  if int(source["index"]) in reviewable
+                  and source.get("_body_acquisition") == "retrieved_repository_pdf"
+                  and isinstance((body := source.get("fetched_content")), str) and body}
     batches, batch, chars = [], {}, 0
     criterion_query = "\n".join(criteria.values())
     user_request = getattr(handler, "task_question", None) or ""
@@ -161,8 +166,33 @@ Sources:
                 continue
             if status not in ("supported", "contradicted") or not isinstance(quotes, list) or not quotes:
                 continue
-            locations = [{"quote": quote, "source_block_start": start} for quote in quotes
-                         if isinstance(quote, str) and quote.strip() and (start := batch[index].find(quote)) >= 0]
+            locations = []
+            block = batch[index]
+            for quote in quotes:
+                if not isinstance(quote, str) or not quote.strip():
+                    break
+                start = block.find(quote)
+                if start < 0 and index in pdf_bodies:
+                    header, marker, remainder = block.partition("BEGIN SOURCE TEXT\n")
+                    body, end, _ = remainder.rpartition("\nEND SOURCE TEXT")
+                    if not marker or not end:
+                        break
+                    body_start = len(header) + len(marker)
+                    span = locate_quote(
+                        quote, Artifact("fetched_content", "body", block),
+                        [Chunk(body_start, body_start + len(body), body)], index, str(index),
+                        pdf_layout=True,
+                    )
+                    # Keep only unique PDF line-wrap matches. The ledger uses
+                    # the original characters and position shown to the reader.
+                    if (span is None or "\n" not in span.quote
+                            or " ".join(span.quote.split()) != " ".join(quote.split())
+                            or span.quote not in pdf_bodies[index]):
+                        break
+                    quote, start = span.quote, span.start
+                if start < 0:
+                    break
+                locations.append({"quote": quote, "source_block_start": start})
             if len(locations) != len(quotes):
                 continue
             result = {"status": status, **locations[0]}
