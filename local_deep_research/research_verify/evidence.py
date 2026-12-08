@@ -233,13 +233,35 @@ def _normalized(text: str) -> tuple[str, list[int]]:
 
 
 def locate_quote(
-    quote: str, artifact: Artifact, chunks: list[Chunk], citation: int, source: str
+    quote: str, artifact: Artifact, chunks: list[Chunk], citation: int, source: str, *, pdf_layout=False
 ) -> EvidenceSpan | None:
     """Only accept a quote actually shown to the judge, never a fuzzy match."""
     quote = quote.strip()
     if not quote:
         return None
+    pdf_matches = set()
+    if pdf_layout:
+        wrap = re.compile(r"(?<=[^\W\d_])[ \t]*-[ \t]*\r?\n[ \t]*(?=[^\W\d_])")
+        needle = _normalized(quote)[0].strip()
+        terms = re.split(r"(?<=[^\W\d_]) ?- ?(?=[^\W\d_])", needle)
+        # Restore hyphens only where the actual PDF breaks a word across
+        # lines. Check overlapping matches so ambiguity cannot pick a span.
+        lookup = re.compile(r"(?<!\w)(?=(" + "-?".join(re.escape(term) for term in terms) + r")(?!\w))")
     for chunk in chunks:
+        if pdf_layout:
+            suppressed = {i for match in wrap.finditer(chunk.text) for i in range(*match.span())}
+            kept = [i for i in range(len(chunk.text)) if i not in suppressed]
+            normalized, offsets = _normalized("".join(chunk.text[i] for i in kept))
+            for match in lookup.finditer(normalized):
+                first, stop = match.span(1)
+                start, end = kept[offsets[first]], kept[offsets[stop - 1]] + 1
+                raw = chunk.text[start:end]
+                if re.search(r"\r?\n[ \t]*\r?\n", raw):
+                    continue
+                spelling = r"(?: ?- ?)?".join(re.escape(_normalized(part)[0]) for part in wrap.split(raw))
+                if re.fullmatch(spelling, needle):
+                    pdf_matches.add((chunk.start + start, chunk.start + end))
+            continue
         pos = chunk.text.find(quote)
         if pos >= 0:
             start, end = chunk.start + pos, chunk.start + pos + len(quote)
@@ -252,14 +274,18 @@ def locate_quote(
                 continue
             start = chunk.start + offsets[pos]
             end = chunk.start + offsets[pos + len(needle) - 1] + 1
-        return EvidenceSpan(
-            citation=citation,
-            source=source,
-            field=artifact.field,
-            basis=artifact.basis,
-            content_sha256=artifact.sha256,
-            quote=artifact.text[start:end],
-            start=start,
-            end=end,
-        )
-    return None
+        break
+    else:
+        if len(pdf_matches) != 1:
+            return None
+        (start, end), = pdf_matches
+    return EvidenceSpan(
+        citation=citation,
+        source=source,
+        field=artifact.field,
+        basis=artifact.basis,
+        content_sha256=artifact.sha256,
+        quote=artifact.text[start:end],
+        start=start,
+        end=end,
+    )

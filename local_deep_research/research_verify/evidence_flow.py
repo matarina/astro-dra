@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from .search_execution import format_search_execution
 from .citation_display import cited_indices
 from .claims import extract_report_claims
+from .evidence import SourceLookup
 from .generation import ModelOutputTruncated, GROUNDING_INSTRUCTIONS, SOURCE_CONTEXT_CHARS, _source_blocks, writer_source_query
 from .synthesis_trace import source_snapshot, source_ids, text_digest
 from .evidence_fetch import EvidenceFetcher, register_source, resolve_versions, resolve_source_identities
@@ -1617,6 +1618,13 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                     and i.get('status') == 'version_update' for i in findings))
                 issues.extend(i for i in findings if not targets or i.get('statement') in targets
                               or i.get('status') == 'review_claims_unchecked')
+            registered = SourceLookup(sources)
+            pdf_texts = {
+                index: body for index in source_texts
+                if (source := registered.find_by_index(index)) is not None
+                and source.get('_body_acquisition') == 'retrieved_repository_pdf'
+                and isinstance((body := source.get('fetched_content')), str) and body
+            }
             for n, issue in enumerate(issues):
                 if issue.get('status') not in {'contradiction', 'scope_correction'}:
                     continue
@@ -1648,7 +1656,7 @@ def _review_answer(handler, question, answer, documents, sources, trace, registe
                         continue
                 revision_question = getattr(handler, 'task_question', None) or question
                 issues[n] = revise_finding(issue, claim, evidence, revision_question, invoke, trace,
-                                           call_budget['remaining'], headers=headers)
+                                           call_budget['remaining'], headers=headers, pdf_texts=pdf_texts)
                 if revision is not None:
                     previous_revisions[signature] = issues[n]
                 trace.record('writer_revision_result', {'batch': batch, 'group': group_no,

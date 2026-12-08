@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from semantic_test_helpers import complete_payload
 
-from research_verify.evidence import paper_identity, source_artifacts
+from research_verify.evidence import Artifact, Chunk, locate_quote, paper_identity, source_artifacts
 from research_verify.citation_qc import CitationQc, Claim
 from research_verify.record_identity import make_record_provenance
 
@@ -64,6 +64,26 @@ def test_whitespace_normalization_preserves_raw_offsets():
     loc = check(source, payload()).citation_checks[0].evidence.locator
     assert loc.quote == "The trial\n observed a\t12% reduction."
     assert source["abstract"][loc.start:loc.end] == loc.quote
+
+
+@pytest.mark.parametrize(("body", "quote", "match"), [
+    ("The long-\nterm pre-\ndiction was 7%.", "The long-term prediction was 7%.", True),
+    ("The pre-\ndiction was 7%.", "The pre- diction was 7%.", True),
+    ("The long-term pre-\ndiction was 7%.", "The longterm prediction was 7%.", False),
+    ("The long-term pre-\ndiction was 7%.", "The long- term prediction was 7%.", False),
+    ("The long-\nterm pre-\ndiction was −7%.", "The long-term prediction was 7%.", False),
+    ("The long-\nterm\n\nprediction was 7%.", "The long-term prediction was 7%.", False),
+    ("long-\nterm long-\nterm long-\nterm", "long-term long-term", False),
+])
+def test_pdf_layout_quote_has_unambiguous_raw_coordinates(body, quote, match):
+    raw = "Background.\n\n" + body + "\n\nEnd."
+    artifact = Artifact("fetched_content", "body", raw)
+    chunks = [Chunk(0, len(raw), raw)]
+    span = locate_quote(quote, artifact, chunks, 7, "source-7", pdf_layout=True)
+    assert (span is not None) == match
+    if match:
+        assert span.quote == body == raw[span.start:span.end]
+        assert span.content_sha256 == sha256(raw.encode()).hexdigest()
 
 
 @pytest.mark.parametrize("quote", [

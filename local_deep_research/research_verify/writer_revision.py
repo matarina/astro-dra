@@ -3,10 +3,11 @@ import json
 import re
 
 from .citation_display import cited_indices
+from .evidence import Artifact, Chunk, locate_quote
 from .structured_output import object_reply
 
 
-def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *, headers=None):
+def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *, headers=None, pdf_texts=None):
     # Clearing the first reader's wording ensures a failed writer call cannot
     # accidentally publish the first reader's suggestion.
     pending = {**issue, 'replacement': None}
@@ -32,6 +33,7 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
                 pairs.append((sid, atom.get('evidence_quote')))
     restored_quotes = []
     separated = []
+    pdf_quotes = []
     for source_id, quote in pairs:
         if not str(source_id).isdigit() or not isinstance(quote, str) or not quote.strip():
             continue
@@ -44,17 +46,18 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
             # Use only the complete original span between two unique, visible
             # anchors. A model's ellipsis cannot join different passages.
             anchors = re.split(r'\s*(?:\.{3}|…)\s*', quote, maxsplit=2)
-            if len(anchors) != 2 or min(map(len, anchors)) < 24:
-                continue
-            left, right = anchors
             matches = []
-            for start in re.finditer(re.escape(left), source_text):
-                following = source_text[start.end():start.end() + 640 + len(right)].partition('\n')[0]
-                matches.extend(source_text[start.start():start.end() + end.end()]
-                               for end in re.finditer(re.escape(right), following))
-            if len(matches) != 1:
+            if len(anchors) == 2 and min(map(len, anchors)) >= 24:
+                left, right = anchors
+                for start in re.finditer(re.escape(left), source_text):
+                    following = source_text[start.end():start.end() + 640 + len(right)].partition('\n')[0]
+                    matches.extend(source_text[start.start():start.end() + end.end()]
+                                   for end in re.finditer(re.escape(right), following))
                 if not matches and left in source_text and right in source_text:
                     separated.append((sid, anchors))
+            if len(matches) != 1:
+                if not matches and sid in (pdf_texts or {}) and (len(anchors) == 1 or min(map(len, anchors)) >= 24):
+                    pdf_quotes.append((sid, anchors))
                 continue
             quote = matches[0]
         entry = {'source_id': sid, 'quote': quote}
@@ -63,9 +66,6 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
             catalog[key] = entry
             if abbreviated:
                 restored_quotes.append(key)
-    if not catalog:
-        return {**pending, 'writer_revision': 'no_located_excerpt'}
-
     # A previously bound excerpt can locate a longer source passage, while
     # still treating the two sides of an ellipsis as independent quotations.
     independent = []
@@ -81,6 +81,22 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
             key = f'E{len(catalog) + 1}'
             catalog[key] = {'source_id': sid, 'quote': anchor}
             independent.append(key)
+
+    for sid, anchors in pdf_quotes:
+        raw = pdf_texts[sid]
+        article = Artifact("fetched_content", "body", raw)
+        chunks = [Chunk(0, len(raw), raw)]
+        located = [locate_quote(q, article, chunks, sid, str(sid), pdf_layout=True) for q in anchors]
+        if any(span is None or span.quote not in evidence.get(sid, '') for span in located):
+            continue
+        for span in located:
+            entry = {'source_id': sid, 'quote': span.quote}
+            if entry not in catalog.values():
+                key = f'E{len(catalog) + 1}'
+                catalog[key] = entry
+                (independent if len(anchors) > 1 else restored_quotes).append(key)
+    if not catalog:
+        return {**pending, 'writer_revision': 'no_located_excerpt'}
 
     # An abbreviated metadata quote is not evidence. Retrieve the complete
     # field from this review's same-source header so supported neighboring

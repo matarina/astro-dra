@@ -494,6 +494,33 @@ def test_revision_keeps_separate_passages_overlapping_a_bound_excerpt():
     assert result["evidence_sources"] == [{"source_id": 1, "quote": first}]
 
 
+def test_revision_recovers_separate_pdf_passages_only_from_the_visible_cited_source():
+    from research_verify.writer_revision import revise_finding
+
+    first = "The weather stations measured tem-\nperature at separate sites."
+    second = "A third station recorded humidity at a different site."
+    raw = first + "\n\n" + second
+    issue = {
+        "status": "scope_correction", "statement": "All stations measured the same outcomes [1].",
+        "source_id": 1, "evidence_quote": first.replace("tem-\nperature", "temperature") + " … " + second,
+    }
+
+    def invoke(prompt, **options):
+        packet = json.loads(prompt.rsplit("\n", 1)[1])
+        assert packet["evidence"] == {
+            "E1": {"source_id": 1, "quote": first}, "E2": {"source_id": 1, "quote": second},
+        }
+        assert packet["independently_located_additional_passages"] == ["E1", "E2"]
+        return '{"action":"rewrite","replacement":"Temperature {E1} and humidity {E2} were recorded at separate sites."}'
+
+    def evaluate(visible):
+        return revise_finding(issue, {"source_ids": [1]}, visible, "Which outcomes were measured?",
+                              invoke, DISABLED, 2, pdf_texts={1: raw})
+
+    assert evaluate({1: raw})["writer_revision"] == "proposed"
+    assert evaluate({1: first, 2: second})["writer_revision"] == "no_located_excerpt"
+
+
 def test_rolling_years_use_exact_publication_bounds_in_search_and_eligibility(monkeypatch):
     from datetime import UTC, datetime
 
