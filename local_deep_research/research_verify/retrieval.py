@@ -164,9 +164,11 @@ def academic_snippet(record, abstract):
     """Expose identity and available abstract to the existing Agent formatter."""
     lines = [f"Title: {record.get('title', '')}",
              f"Journal: {record.get('journal', '')}", f"Date: {record.get('pubdate', '')}",
-             f"DOI: {record.get('doi', '')}", f"PMID: {record.get('pmid', '')}",
-             *publication_descriptors(record),
-             "Evidence level: abstract" if abstract else "Evidence level: metadata only"]
+             f"DOI: {record.get('doi', '')}", f"PMID: {record.get('pmid', '')}"]
+    if locator := record.get("journal_locator"):
+        lines.append("Citation locator (as indexed): " + " ".join(str(locator).splitlines()))
+    lines.extend(publication_descriptors(record))
+    lines.append("Evidence level: abstract" if abstract else "Evidence level: metadata only")
     if abstract:
         lines.append("Abstract: " + abstract[:8000])
         if len(abstract) > 8000:

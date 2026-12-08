@@ -27,6 +27,26 @@ def test_raw_abstract_preferred_over_enriched_metadata():
     assert check.citation_checks[0].source_field=="abstract"
     assert check.citation_checks[0].assessed_chars==len(QUOTE)
 
+def test_pubmed_preview_always_keeps_locator_in_structured_metadata():
+    from local_deep_research.web_search_engines.engines.search_engine_pubmed import PubMedSearchEngine
+
+    summary = {'id': '12', 'title': 'A measurement article', 'link': 'https://pubmed.ncbi.nlm.nih.gov/12/',
+               'pages': 'e035067', 'journal': 'Example Journal'}
+    settings = SimpleNamespace(
+        _optimize_query_for_pubmed=lambda query: query,
+        _adaptive_search=lambda query: (['12'], 'fixture'),
+        _get_article_summaries=lambda ids: [summary],
+        _get_article_abstracts=lambda ids: {'12': QUOTE},
+        include_authors_in_context=False, include_journal_in_context=False,
+        include_full_date_in_context=False, include_year_in_context=False,
+        include_citation_in_context=False, include_language_in_context=False,
+        include_publication_type_in_context=False, include_pmid_in_context=False, include_doi_in_context=False,
+    )
+    preview, = PubMedSearchEngine._get_previews(settings, 'example journal')
+    assert preview['journal_locator'] == 'e035067'
+    assert preview['abstract'] == QUOTE and 'e035067' not in preview['snippet']
+
+
 @pytest.mark.parametrize("options,expected",[
     ({},False),({"get_abstracts":False},True),
     ({"search_snippets_only":True},True),

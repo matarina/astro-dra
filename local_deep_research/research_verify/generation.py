@@ -542,6 +542,8 @@ def _source_blocks(documents, query, views=None, *, complete_acquired=False,
             for label, key in field_labels if meta.get(key) not in (None, "", [], {})
         )
         extra_metadata = dict(meta.get("additional_source_metadata") or {})
+        if locator := extra_metadata.pop("journal_locator", None):
+            identity += "Citation locator (indexed pages or article number): " + " ".join(str(locator).splitlines()) + "\n"
         online_date = extra_metadata.get("epubdate")
         if online_date and publication_date_bounds({"pubdate": online_date}):
             identity += f"Online publication date: {str(online_date).strip()}\n"

@@ -43,6 +43,22 @@ def test_exact_bridge_updates_only_identifiers_and_preserves_records():
     assert len(report.sources)==1 and report.sources[0].original_indices==[7,9]
 
 
+@pytest.mark.parametrize(('pagination', 'expected'), [
+    ('<Pagination><MedlinePgn>A940</MedlinePgn></Pagination>', 'A940'),
+    ('<Pagination><StartPage>23</StartPage><EndPage>32</EndPage></Pagination>', '23-32'),
+    ('<Pagination><MedlinePgn>e035067</MedlinePgn></Pagination>', 'e035067'),
+    ('<ELocationID EIdType="doi">10.1234/record</ELocationID>', None),
+])
+def test_exact_pubmed_record_retains_only_the_supplied_citation_locator(pagination, expected):
+    fetcher = EvidenceFetcher({})
+    fetcher.permit = lambda **kwargs: None
+    fetcher.read = lambda *args, **kwargs: f'''<PubmedArticleSet>
+        <PubmedArticle><MedlineCitation><PMID>12</PMID><Article>
+        <ArticleTitle>A measurement paper</ArticleTitle>{pagination}
+        </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>'''
+    assert fetcher._pubmed_records(['12'])['12'].get('journal_locator') == expected
+
+
 def test_conflicting_or_failed_bridge_leaves_original_identity_intact():
     from research_verify.evidence_fetch import resolve_source_identities
     source={'index':7,'pmcid':'PMC22','content':'Original snapshot.'}

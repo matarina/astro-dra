@@ -378,7 +378,7 @@ def _fetch_paper(source, identity, collector, egress_context, settings):
         metadata = from_epmc(client.resolved_record) if client.resolved_record else {}
         updated = {
             **{key: source.get(key) or metadata[key] for key in (
-                "authors", "authors_by_affiliation", "journal", "pubdate"
+                "authors", "authors_by_affiliation", "journal", "pubdate", "journal_locator"
             ) if source.get(key) or metadata.get(key)},
             **identity_fields((article or {}).get("identifiers") or {}),
             **identity_fields(metadata),

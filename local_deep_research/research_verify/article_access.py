@@ -283,7 +283,8 @@ def prepare_article_access(sources, settings, trace):
         if (resolved and (shared or pii_checked or locator_checked) and identity_provenance(source)["status"] != "conflict"
                 and all(known[key] == resolved[key] for key in shared)):
             source.update({key: value for key, value in resolved.items() if not source.get(key)})
-            if index_record and not source.get("record_provenance"):
+            locator = index_record.get("journal_locator") if index_record else None
+            if index_record and (not source.get("record_provenance") or (locator and not source.get("journal_locator"))):
                 metadata = {
                     "title": source.get("title") or index_record["title"],
                     "record_provenance": index_record["record_provenance"],
@@ -293,7 +294,10 @@ def prepare_article_access(sources, settings, trace):
                     record, identity_fields(record), metadata["record_provenance"],
                 )
                 if proof["status"] == "confirmed":
-                    source.update(metadata)
+                    if not source.get("record_provenance"):
+                        source.update(metadata)
+                    if locator and not source.get("journal_locator"):
+                        source["journal_locator"] = locator
             if not source.get("title"):
                 title = (article or {}).get("title") or (client.resolved_record or {}).get("title")
                 if title:

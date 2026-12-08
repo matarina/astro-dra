@@ -485,6 +485,14 @@ class EvidenceFetcher:
                       "language": languages[0] if len(languages) == 1 else languages or None,
                       "publication_types": [node.text for node in article.findall(
                           "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
+            pagination = article.find("MedlineCitation/Article/Pagination")
+            if pagination is not None:
+                locator = pagination.findtext("MedlinePgn", "").strip()
+                if not locator and (start_page := pagination.findtext("StartPage", "").strip()):
+                    end_page = pagination.findtext("EndPage", "").strip()
+                    locator = f"{start_page}-{end_page}" if end_page and end_page != start_page else start_page
+                if locator:
+                    record["journal_locator"] = locator
             dates = article.findall("MedlineCitation/Article/ArticleDate[@DateType='Electronic']")
             if len(dates) == 1:
                 parts = [dates[0].findtext(field, "") for field in ("Year", "Month", "Day")]
@@ -1270,6 +1278,8 @@ def from_epmc(record):
     if issue.get('volume') and issue.get('issue'):
         source['journal_volume'] = str(issue['volume'])
         source['journal_issue'] = str(issue['issue'])
+    if isinstance(locator := record.get('pageInfo'), str) and locator.strip():
+        source['journal_locator'] = locator.strip()
     if record.get('source') == 'PPR':
         source['preprint_server'] = (record.get('bookOrReportDetails') or {}).get('publisher', '')
     source['snippet'] = academic_snippet(source, abstract)

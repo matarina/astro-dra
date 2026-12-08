@@ -161,6 +161,19 @@ def test_source_material_registry_survives_prompt_delimiters_in_body():
     assert visible_texts(material)[7] == doc.page_content
 
 
+def test_europe_pmc_citation_locator_reaches_research_documents():
+    from research_verify.evidence_fetch import from_epmc
+
+    source = from_epmc({'id': '12', 'source': 'MED', 'title': 'A published abstract', 'pageInfo': 'A940',
+                        'abstractText': 'The original abstract.'})
+    document, = handler(Capture())._create_documents([source])
+    material = format_source_documents([document])
+    assert 'Citation locator (as indexed): A940' in source['snippet']
+    assert source_snapshot([source])[0]['journal_locator'] == 'A940'
+    assert 'Citation locator (indexed pages or article number): A940\n' in material
+    assert material.views[1]['text'] == 'The original abstract.'
+
+
 @pytest.mark.parametrize("full", [None, "", "   "])
 def test_empty_content_field_does_not_hide_available_snippet(full):
     text, basis = source_material({"full_content": full, "snippet": "Available original snippet."})

@@ -927,7 +927,7 @@ Topic:
                 if summary.get("issue"):
                     citation_parts.append(f"Issue {summary['issue']}")
                 if summary.get("pages"):
-                    citation_parts.append(f"pp {summary['pages']}")
+                    citation_parts.append(f"Citation locator: {summary['pages']}")
                 if citation_parts:
                     snippet_parts.append(f"({', '.join(citation_parts)})")
 
@@ -998,6 +998,7 @@ Topic:
                 "abstract": abstracts.get(pmid, ""),
                 "authors": summary.get("authors", []),
                 "journal": summary.get("journal", ""),
+                "journal_locator": summary.get("pages") or None,
                 # Alias for the journal reputation filter, which reads
                 # `journal_ref` (the field name used by arXiv).
                 # Use None (not empty string) to match other engines so the
