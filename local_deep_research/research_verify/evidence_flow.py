@@ -1841,6 +1841,26 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                                  if str(item.get('index', '')).isdigit()),
         })
     handler._create_documents(sources,nr_of_links=nr_of_links)  # allocate missing IDs first
+    from .report_syntax import citation_spans
+
+    registered_ids = {int(source['index']) for source in sources}
+    unresolved_ids = set()
+    # Additional retrieval may allocate an index that the draft used without
+    # a source. Clear those bare labels before any new source is registered.
+    for citation in reversed(citation_spans(draft)):
+        missing = set(citation.indices) - registered_ids
+        label_text = draft[citation.start:citation.end]
+        if not missing or re.search(r'\][ \t]*[(\[]', label_text):
+            continue
+        unresolved_ids.update(missing)
+        remaining = [str(index) for index in citation.indices if index in registered_ids]
+        start = citation.start
+        if not remaining and draft[start - 1:start] == ' ':
+            start -= 1
+        label = '[' + ', '.join(remaining) + ']' if remaining else ''
+        draft = draft[:start] + label + draft[citation.end:]
+    if unresolved_ids:
+        trace.record('draft_unregistered_labels', {'source_ids': sorted(unresolved_ids)})
     register = getattr(handler,'source_registrar',None)
     if register is None:
         next_index=max([nr_of_links]+[int(s['index']) for s in sources])+1

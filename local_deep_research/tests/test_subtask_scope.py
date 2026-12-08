@@ -198,14 +198,19 @@ def test_writer_gets_the_exact_pubmed_record_for_a_conflicting_draft_reference(m
     writer = handler(Capture())
     writer.evidence_fetcher = PubMedReplay({"search.tool": "pubmed"}, allow_browser=False)
     old = dict(from_epmc({"title": "A field study", "source": "MED", "id": "456"}), index=7)
-    draft = "## Research\n\n**A laboratory study** (PMID 123) [7]\n\nA measured result [7]."
+    draft = ("## Research\n\n**A laboratory study** (PMID 123) [7]\n\nA measured result [7].\n\n"
+             "## Earlier work\n\nAn unconfirmed finding [8]. A comparison [7, 8]. "
+             "A direct link [17][original].\n\n[original]: https://example.org/paper")
     events = {}
     synthesize(writer, "What was measured?", [old], draft, SimpleNamespace(record=events.__setitem__))
     prompt, = writer.llm.prompts
     assert "A measured result [8]." in prompt and "A measured result [7]." not in prompt
+    assert "An unconfirmed finding. A comparison [7]." in prompt
+    assert "A direct link [17][original]." in prompt
     assert "[8]\nTitle: A laboratory study" in prompt
     assert "The result was measured in a laboratory." in prompt
     assert events["draft_reference_lookup"]["acquired"] == [{"pmid": "123", "source_id": "8"}]
+    assert events["draft_unregistered_labels"] == {"source_ids": [8]}
 
 
 @pytest.mark.parametrize("annotation", [
