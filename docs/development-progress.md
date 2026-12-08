@@ -1430,3 +1430,13 @@ CRASH-2 的 *Lancet* 刊载在 Europe PMC 和 NLM 原始回执中均有 23–32�
 本次 40 次模型调用结束正常，所有对照的引用映射通过发布校验。就当前 8,192 tokens 的 vLLM 实例，先前实测 06 完整写作输入 37,211 tokens，05 批量改稿最低 15,777 输入 tokens。局部试验没有形成采用 DiscoveryRSI 的收益依据，部署按原配置运行。 [正式调用上下文测量](/data1/maxw/astro-dra-artifacts/discoveryrsi-dra-comparison-W2jtpGs0/context-measurements.json)
 
 同一 03 原稿另做写作入口的限定条件复验。把代码已有的「纳入取决于用户要求」说明也放到已做科学资格核查的写作交接中。固定原题、改写、布拉格步行实测和孕期个人暴露四份请求，16 次写作与发布均正常。Shen 正确纳入由基线 1／2 降至试验 0／2，另有一份试验同时写出 Xenium 队列与平台未明。03 改写四份均保留男性乳腺癌论文的 SeekSpace 与 Xenium 分组。两个独立任务的原有错述仍存，Poriborton 实测方法四份均保留。两臂写作中位数为 20.155／16.137 秒，共 335,827／334,241 tokens。指令试验已撤回。 [原题配对报告](/data1/maxw/astro-dra-artifacts/discoveryrsi-confirmation-20261209/eligibility-placement/03-original/) · [写作调用统计](/data1/maxw/astro-dra-artifacts/discoveryrsi-confirmation-20261209/eligibility-placement-results.json)
+
+### 2026-12-09 · 按任务纳入审读与 04 疗效原刊范围
+
+用相同原稿、来源、资格结果、DeepSeek 与既有预算，复验 03 原题、03 改写、05 改写和三道独立题。试验保留首组，并将有尚未覆盖引文的组提前。初次脚本共享了可变来源，已逐任务隔离输入、校验哈希并冻结外部补查后重跑。24 份发布稿均与各自原稿逐字一致。两臂各 44 次原生审读，总模型调用 67／71，带可定位依据的判定单元 66／53，耗时中位数 91.590／91.007 秒，802,273／831,442 tokens。正式对照两臂均未覆盖 Shen 的错排。另用含这行的实际审读请求做独立复验，明确要求先核对纳入判断的两次答复仍判整行支持。两个审读试验未采用。 [审读前后报告与回执](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/README.md) · [隔离重跑统计](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/review-summary.json)
+
+03 保存一份经安装版发布的人工验收参考。Shen 多药耐药论文回到按 IF 排序的主表，保留 scRNA-seq 的 8 人、13 份样本和 5 组同患者配对、独立 Xenium 7 份、Visium 9 份。另一篇男性乳腺癌稿把 286,651 个细胞与 24 份样本移回 Xenium。保留原 17 条书目和恶病质的两套分组计数。 [审定参考](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/03-reviewed-reference/report.md:71) · [Shen 原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC13710381/) · [男性乳腺癌原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC13614381/)
+
+窗格 1.1 完成客户 04 第 17 项的独立核对。旧报道以疼痛试验支撑足溃疡说法。冻结回放获得疼痛试验摘要后确实写出全体主试验阴性，但最初版本加了“阳性仅见于延展”的断言，原刊还报告 142 人事后组的第 6 月结果。当前 DRA 的 PubMed 取文入口分别用 5.736／7.430 秒取得疼痛与足溃疡两篇原文。随后固定实际校勘写作输入，原只给摘要四份有两份仍写排他断言，补原文但保留旧范围标签为三份，原文和标签同时供给为一份。后者四份均保留全体阴性及中文日期筛选，仍漏掉事后组。教育对照在同样的原刊结果交接后，两份均正确区分即时与一月组间比较。摘要和最终实验各六份写作的调用中位数 18.379／16.017 秒，50,576／58,315 tokens。 [独立审计](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/pane-04.md) · [疼痛原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC8212761/) · [足溃疡原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC10588355/) · [教育原文](https://www.nature.com/articles/s41599-024-03983-6)
+
+04 人工核对稿将疼痛和足溃疡结局分别引用实际试验，保留主试验和两个疼痛子集的适用边界。发布试验另外复现了局部编号冲突。写作者在待核问题中复述资讯页自己的第 19 条参考文献，补入 DRA 来源 [19] 后被误解析为足溃疡引文。审定稿以文字注明资讯页内部编号，并给相应原试验绑定实际引文。该补证用于旧报告校勘，两篇英文原刊均排除在原问题所求的近期中文研究之外。 [审定参考及对应引文](/data1/maxw/astro-dra-artifacts/review-eligibility-placement-20261209/04-reviewed-reference/report.md:25)
