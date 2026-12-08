@@ -359,6 +359,27 @@ def test_local_repair_preserves_only_original_labels_bound_by_a_marker(label, ex
         assert out["evidence_sources"] == [{"source_id": 7, "quote": quote}]
 
 
+@pytest.mark.parametrize("source_id, forwarded", [(7, True), (8, False), (9, False)])
+def test_local_repair_forwards_suggestion_only_with_available_evidence(source_id, forwarded):
+    from research_verify.writer_revision import revise_finding
+
+    quote = "The field station measured surface temperature."
+    suggestion = f"The station measured surface temperature [{source_id}]."
+    statement = "The station measured air temperature [7][8]."
+    issue = {"status": "contradiction", "statement": statement, "source_id": 7,
+             "evidence_quote": [quote], "replacement": suggestion}
+
+    def invoke(prompt, **options):
+        packet = json.loads(prompt.rsplit("\n", 1)[1])
+        assert packet["reader_suggestion"] == (suggestion if forwarded else None)
+        assert packet["original"] == statement
+        assert packet["evidence"] == {"E1": {"source_id": 7, "quote": quote}}
+        return json.dumps({"action": "rewrite", "replacement": "The station measured surface temperature {E1}."})
+
+    revised = revise_finding(issue, {"source_ids": [7, 8]}, {7: quote}, "What was measured?", invoke, DISABLED, 2)
+    assert revised["replacement"] == "The station measured surface temperature [7]."
+
+
 @pytest.mark.parametrize("formatting, expected", [
     ("continuous", "proposed"),
     ("unicode", "proposed"),

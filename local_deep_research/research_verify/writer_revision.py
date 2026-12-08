@@ -85,10 +85,17 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
                 catalog[key] = entry
                 retrieved_fields.append(key)
 
+    suggestion = issue.get('replacement')
+    # A suggestion that relies on a source outside the verified catalog
+    # cannot be followed for this local edit. Keep the original and its checks.
+    available_sources = {entry['source_id'] for entry in catalog.values()}
+    if isinstance(suggestion, str) and not available_sources.issuperset(cited_indices(suggestion)):
+        suggestion = None
+
     payload = {'question': question, 'original': issue['statement'],
                'section': claim.get('section_context'), 'table': claim.get('table_context'),
                'finding': issue['status'], 'checks': issue.get('atom_checks'),
-               'reader_suggestion': issue.get('replacement'), 'evidence': catalog}
+               'reader_suggestion': suggestion, 'evidence': catalog}
     if retrieved_fields:
         payload['retrieved_original_fields'] = retrieved_fields
     if restored_quotes:
