@@ -15,6 +15,25 @@ from research_verify.task_eligibility import (
 from research_verify.task_plan import compile_search, validate_task_plan
 
 
+def test_nominated_window_can_contribute_an_intact_paragraph_within_budget():
+    from research_verify.evidence_selection import select_context_windows
+
+    methods = "The authors studied tidal currents. " * 4
+    background = "Earlier work tested stream conditions in several locations. " * 2
+    result = "The instrument recorded salinity at 18 stations."
+    body = "\n\n".join((methods.rstrip(), background.rstrip(), result))
+    budget = len(methods.rstrip()) + len(result)
+    windows = select_context_windows(
+        body, "How many salinity stations?", window_chars=180, max_windows=2, overlap_chars=16,
+        context_chars=budget, semantic_ranker=lambda query, parts: [2, 1],
+        compact_paragraphs=True,
+    )
+
+    assert [w.text for w in windows] == [methods.rstrip(), result]
+    assert all(w.text == body[w.start:w.end] for w in windows)
+    assert sum(len(w.text) for w in windows) == budget
+
+
 def test_semantic_passages_keep_original_locations_for_writer_and_review():
     specific = "Methods: molecular imaging distinguished 8 exposed and 6 control samples."
     secondary = "Appendix 2. The response cohort had 4 positive and 1 negative sample."

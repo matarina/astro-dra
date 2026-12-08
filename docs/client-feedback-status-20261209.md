@@ -10,9 +10,9 @@
 
 | 编号 | 原稿裁决 | 目前验收状态 |
 | --- | --- | --- |
-| 01 | 部分成立。人血与脂肪的鉴别范围不清，原稿已保留部分脂肪方案。 | 最新自然稿所用阴选论文与客户点名的原论文不同，人血与脂肪的门均需按原刊验收。 [原刊 Fig. 2–4](https://www.nature.com/articles/s41598-020-70093-z.pdf#page=4) |
-| 02 | 成立。原论文的小鼠 Siglec-F 阳性磁性富集步骤遗漏。 | 最新自然稿缺该论文。另一份实际稿引用不同来源的小鼠脂肪正选。 [作者 Methods](https://pmc.ncbi.nlm.nih.gov/articles/PMC9977678/) |
-| 03 | 成立。母血、脐血的负选择步骤遗漏。 | 自然原题未引，改写只用了摘要。固定证据回放恢复阴选、两类血样分母和设备，试剂编号及流式门仍缺。 [自然改写](/data1/maxw/astro-dra-artifacts/cord-publication-access-GESa7mX3/paraphrase01-candidate/output/report.md:57) · [作者 Methods](https://onlinelibrary.wiley.com/doi/pdfdirect/10.1111/all.70551#page=2) |
+| 01 | 部分成立。人血与脂肪的鉴别范围不清，原稿已保留部分脂肪方案。 | 定向检索可找到 PMID 32764552 并取回正文。所查自然运行无独立命中或登记，已有血液富集答复来自不同论文。 [作者原刊](https://www.nature.com/articles/s41598-020-70093-z) · [自然阶段回执](/data1/maxw/astro-dra-artifacts/cohort-source-handoff-20261209/pane-01.md:5) |
+| 02 | 成立。原论文的小鼠 Siglec-F 阳性磁性富集步骤遗漏。 | 历史自然运行已召回 PMID 36509106，并将摘要交给写作，未交付正选及平台方法。较新自然稿只保存了其他篇论文里的可解析引文。 [作者 Methods](https://pmc.ncbi.nlm.nih.gov/articles/PMC9977678/) · [自然阶段回执](/data1/maxw/astro-dra-artifacts/cohort-source-handoff-20261209/pane-01.md:11) |
+| 03 | 成立。母血、脐血的负选择步骤遗漏。 | 历史自然原题和改写均登记并引用目标摘要，Wiley 正文实际返回 403。固定交付作者原文后恢复阴选、两类血样分母和设备，试剂编号及流式门仍缺。 [作者 Methods](https://onlinelibrary.wiley.com/doi/pdfdirect/10.1111/all.70551#page=2) · [自然阶段回执](/data1/maxw/astro-dra-artifacts/cohort-source-handoff-20261209/pane-01.md:17) |
 | 04 | 成立。嗜碱性粒细胞的不同供者流程混用。统一门控的替代意见范围也过宽。 | 最新原题区分供者 A 的 FACS 和 C/D 的磁选，仍漏供者 B，实际写作已收到 B 的方法。自然改写有三条路线。 [原题](/data1/maxw/astro-dra-artifacts/pubmed-page-handoff-ELwCL7/guarded/01-after/output/report.md:26) · [改写](/data1/maxw/astro-dra-artifacts/cord-publication-access-GESa7mX3/paraphrase01-candidate/output/report.md:51) · [原文](https://doi.org/10.1111/all.70209) |
 | 05 | 成立。组织分离与肺肥大细胞实际鉴别条件应分别报告。 | 最新自然稿未引。固定回放恢复部分门控，仍能复现把三名供体的群体 RNA 测序放在单细胞测序名下。写作请求已有原表和单细胞 cDNA 质控依据。 [原刊](https://doi.org/10.3389/fimmu.2018.02193) · [写作回包](/data1/maxw/astro-dra-artifacts/cited-primary-integration-20261208/reports/01-original/candidate/41/018-writer.reply.txt:57) |
 | 06 | 成立。鼻息肉入选母群与 CD38 高、CD117 高亚群是不同步骤。 | 最新原题未引。自然改写保留总体门、Seq-Well、六位供者与质控后细胞数。两台分选仪各自用途仍需验收。 [原刊](https://pmc.ncbi.nlm.nih.gov/articles/PMC8362933/) · [自然改写](/data1/maxw/astro-dra-artifacts/cord-publication-access-GESa7mX3/paraphrase01-candidate/output/report.md:79) |
@@ -28,7 +28,7 @@
 | 11 | 确认不符阈值。Pathology International 的 IF 为 1.9。 | 实际原题与改写均在排除区列出 PMID 42844915。改写的初次和最终资格均判 2025 JIF 1.9 未达阈值。 [作者原刊](https://onlinelibrary.wiley.com/doi/10.1111/pin.70184) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:21) |
 | 12 | 确认不符阈值。Oncology Research 的 IF 为 4.6。 | 同题实际写作收到 PMID 42500567 的 2025 JIF 4.6 和未通过回执，终稿明确排除。另一自然成稿复现排除。 [作者记录](https://pubmed.ncbi.nlm.nih.gov/42500567/) · [逐项成稿与回执](/data1/maxw/astro-dra-artifacts/source-record-alias-20261209/pane-03.md:25) |
 | 13 | 成立。原稿只称摘要未交代，作者补表区分 scRNA-seq 19／10／14、Xenium 30／7／29。 | 固定来源的写作能恢复两组数字，部分三轮原题仍未召回。自然检索和样本数的完整交付未稳定。 [原刊](https://doi.org/10.1016/j.cell.2026.09.012) · [回放](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/tree/docs/development-progress.md:841) |
-| 14 | 成立。遗漏 Xenium 24 份男性标本，把 SeekSpace 7 男／3 女写成全男性。 | 有真实稿写对两项，改写有一次仍漏 Xenium 24 份与 286,651 个细胞。 [原文及补表](https://pmc.ncbi.nlm.nih.gov/articles/PMC13614381/) · [回放](/data1/maxw/astro-dra-artifacts/client-claim-ledger-20261209/tree/docs/development-progress.md:835) |
+| 14 | 成立。遗漏 Xenium 24 份男性标本，把 SeekSpace 7 男／3 女写成全男性。 | 最新固定回放沿用历史改写的选段回包，两个候选都恢复 Xenium 24 份男性乳腺癌标本、286,651 个细胞，并保留 SeekSpace 7 男／3 女。自然改写候选也交付两组正确数值，两臂召回不同。原题两臂均未召回该文，纳入条件仍待自然任务验收。 [原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC13614381/) · [回放证据](/data1/maxw/astro-dra-artifacts/cohort-source-handoff-20261209/fixed-writing-comparison.json) |
 
 ## 04 糖尿病神经病变
 

@@ -141,7 +141,8 @@ def select_context_windows(text: str, query: str, *, window_chars: int,
     cutoff = _REFERENCES.search(text) if exclude_reference_tail else None
     eligible_end = cutoff.start() if cutoff else len(text)
     candidates = []
-    paragraphs = list(_paragraphs(text, eligible_end))
+    source_paragraphs = list(_paragraphs(text, eligible_end))
+    paragraphs = source_paragraphs
     if compact_paragraphs:
         grouped = []
         for begin, finish in paragraphs:
@@ -232,15 +233,35 @@ def select_context_windows(text: str, query: str, *, window_chars: int,
         start, end, value = candidates[index]
         if len(selected) >= max_windows:
             break
+        window_method = method
+        lexical_match = matched and scores[index] > 0
         if used + len(value) > budget:
-            continue
+            if not compact_paragraphs or semantic_scores is None or semantic_scores[index] <= 0:
+                continue
+            remaining = budget - used
+            # The ranker saw a group of source paragraphs. Keep an intact
+            # paragraph from a nominated group if the whole group cannot fit.
+            fitting = [(a, b) for a, b in source_paragraphs
+                       if start <= a < b <= end and 32 <= b - a <= remaining]
+            if not fitting:
+                continue
+
+            def paragraph_score(span):
+                a, b = span
+                terms = _terms(text[a:b], compound_terms=compound_terms)
+                return sum(math.log(1 + len(candidates) / counts[t]) for t in query_terms & terms)
+
+            start, end = max(fitting, key=paragraph_score)
+            value = text[start:end]
+            window_method = "semantic_ranker_with_budgeted_paragraphs"
+            lexical_match = paragraph_score((start, end)) > 0
         if any(max(0, min(end, item.end) - max(start, item.start)) >
                0.5 * min(end - start, item.end - item.start) for item in selected):
             continue
         selected.append(EvidenceWindow(
             start, end, value,
             semantic_scores[index] if semantic_scores is not None else scores[index],
-            method, matched and scores[index] > 0,
+            window_method, lexical_match,
             semantic_scores[index] if semantic_scores is not None else None,
         ))
         used += len(value)
