@@ -117,6 +117,45 @@ def test_reading_note_groups_keep_original_quotes_bound_to_their_sources():
     assert f"Source [29] author-reported limit:\n{other}" in source_29
 
 
+def test_unused_reading_note_space_keeps_a_later_groups_located_qualifier(monkeypatch):
+    from research_verify import source_reading
+
+    initial = "Rain gauges recorded rain."
+    background = "The observers also retrieved readings from stations around the lake."
+    measured = "Observers measured water levels by gauge."
+    estimated = "Lake levels were modeled after June."
+    text = {17: initial, 29: f"{background} {measured} {estimated}"}
+    monkeypatch.setattr(source_reading, "NOTE_BUDGET", 110)
+    monkeypatch.setattr(source_reading, "_reading_groups", lambda *args: [
+        (initial, {17: text[17]}, {}), (text[29], {29: text[29]}, {}),
+    ])
+    replies = iter([
+        {"readings": [{"source_id": 17,
+                       "observations": [{"subject_quote": "Rain gauges", "quote": initial}]}]},
+        {"readings": [{"source_id": 29,
+                       "observations": [{"subject_quote": "The observers", "quote": background},
+                                        {"subject_quote": "Observers", "quote": measured}],
+                       "reported_limits": [estimated]}]},
+    ])
+    prompts = []
+
+    def reply(prompt):
+        prompts.append(prompt)
+        return json.dumps(next(replies))
+
+    notes = source_reading.read_source_notes(
+        "How were the observations made?", "Sources", text, reply,
+        SimpleNamespace(record=lambda *args: None), batch=1, include_roles=False,
+    )
+
+    assert [row["quote"] for row in notes["observations"]] == [initial, measured]
+    qualifier, = notes["reported_limits"]
+    assert qualifier["source_id"] == 29
+    assert text[29][qualifier["start"]:qualifier["end"]] == estimated
+    assert notes["material_chars"] == sum(map(len, (initial, measured, estimated))) <= 110
+    assert all("55 characters" in prompt for prompt in prompts) and len(prompts) == 2
+
+
 def test_writer_receives_located_quotes_for_recovered_source(monkeypatch):
     from research_verify import evidence_flow, generation, source_reading, task_eligibility, task_evidence
 

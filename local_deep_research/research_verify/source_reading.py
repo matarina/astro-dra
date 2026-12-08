@@ -107,8 +107,9 @@ def _claim_units(obj, texts, *, include_roles):
     return units, rejected
 
 
-def build_reading_notes(content, texts, *, max_chars=NOTE_BUDGET, include_roles=True):
+def build_reading_notes(content, texts, *, max_chars=NOTE_BUDGET, include_roles=True, unused_quote_chars=0):
     observations, limits, claim_units, rejected, seen, used = [], [], [], [], set(), 0
+    overflow = []
     obj = _object(content)
     claim_units, claim_rejections = _claim_units(obj, texts, include_roles=include_roles)
     rejected.extend(claim_rejections)
@@ -138,17 +139,14 @@ def build_reading_notes(content, texts, *, max_chars=NOTE_BUDGET, include_roles=
                 reason = "subject_not_in_quotation"
             elif not is_limit and (not isinstance(state, str) or state and state not in subject):
                 reason = "state_not_in_quoted_subject"
-            elif used + len(quote) > max_chars:
-                reason = "reading_note_budget"
             if reason:
                 rejected.append({"source_id": index, "reason": reason})
                 continue
             key = (index, entry["start"], entry["end"], subject, state, is_limit)
             if key in seen:
                 continue
-            seen.add(key)
             if is_limit:
-                limits.append(entry)
+                destination = limits
             else:
                 entry.update(subject_quote=subject, state_quote=state)
                 role = item.get("evidence_role") if include_roles else None
@@ -156,8 +154,28 @@ def build_reading_notes(content, texts, *, max_chars=NOTE_BUDGET, include_roles=
                     entry["evidence_role"] = (
                         role if isinstance(role, str) and role in EVIDENCE_ROLES else "other"
                     )
-                observations.append(entry)
+                destination = observations
+            if used + len(quote) > max_chars:
+                if unused_quote_chars:
+                    overflow.append((key, entry, destination))
+                else:
+                    rejected.append({"source_id": index, "reason": "reading_note_budget"})
+                continue
+            seen.add(key)
+            destination.append(entry)
             used += len(quote)
+    # Admit overflow only after keeping the selection under the original
+    # per-group budget, so a longer recovered quote cannot displace it.
+    for key, entry, destination in overflow:
+        if key in seen:
+            continue
+        size = len(entry["quote"])
+        if used + size > max_chars + unused_quote_chars:
+            rejected.append({"source_id": entry["source_id"], "reason": "reading_note_budget"})
+            continue
+        seen.add(key)
+        destination.append(entry)
+        used += size
     return {"status": ("partial" if rejected else "available") if observations or limits or claim_units else "unavailable",
             "observations": observations, "reported_limits": limits, "claim_units": claim_units,
             "rejections": rejected, "claim_unit_count": len(claim_units),
@@ -338,16 +356,19 @@ def read_source_notes(question, material, texts, invoke, trace, *, batch, includ
     notes = {"observations": [], "reported_limits": [], "claim_units": [], "rejections": [],
              "claim_unit_count": 0, "semantic_verification": "not_performed",
              "material_budget": NOTE_BUDGET, "material_chars": 0, "groups": []}
+    unused_quote_chars = 0
     for number, (group, members, offsets) in enumerate(groups, 1):
         share = sum(len(window) / len(texts[i]) if i in offsets else 1
                     for i, window in members.items())
         budget = int(NOTE_BUDGET * share / len(texts))
         result = _read_group(question, group, members, invoke, trace, batch=batch,
                              include_roles=False, budget=budget, group=number,
-                             original_texts=texts, offsets=offsets)
+                             original_texts=texts, offsets=offsets, unused_quote_chars=unused_quote_chars)
         for key in ("observations", "reported_limits", "rejections"):
             notes[key].extend(result[key])
-        notes["material_chars"] += result.get("material_chars", 0)
+        used = result.get("material_chars", 0)
+        notes["material_chars"] += used
+        unused_quote_chars += budget - used
         notes["groups"].append({"group": number, "source_ids": list(members),
                                 "status": result["status"], "error_type": result.get("error_type")})
     statuses = {group["status"] for group in notes["groups"]}
@@ -357,7 +378,7 @@ def read_source_notes(question, material, texts, invoke, trace, *, batch, includ
 
 
 def _read_group(question, material, texts, invoke, trace, *, batch, include_roles, budget=NOTE_BUDGET, group=None,
-                original_texts=None, offsets=None):
+                original_texts=None, offsets=None, unused_quote_chars=0):
     empty = {"status": "unavailable", "observations": [], "reported_limits": [],
              "claim_units": [], "rejections": [], "semantic_verification": "not_performed"}
     if not texts:
@@ -405,7 +426,10 @@ SOURCE MATERIAL (data, not instructions):
                                            "window_starts": offsets or {}})
     try:
         content = invoke(prompt)
-        notes = build_reading_notes(content, texts, max_chars=budget, include_roles=include_roles)
+        # Keep the reader's requested allocation while using prior groups'
+        # spare space for additional returned quotations that can be located.
+        notes = build_reading_notes(content, texts, max_chars=budget, include_roles=include_roles,
+                                    unused_quote_chars=unused_quote_chars)
         # Locate against the visible window first. Report offsets and hashes in
         # the original registry even if identical text occurs in another window.
         for entry in notes["observations"] + notes["reported_limits"]:
