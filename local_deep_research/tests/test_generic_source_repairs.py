@@ -415,7 +415,10 @@ def test_repository_pdf_uses_its_own_record_and_keeps_its_source_index(monkeypat
 @pytest.mark.parametrize("matching_title", [True, False])
 @pytest.mark.parametrize("route", ["explicit", "registration"])
 @pytest.mark.parametrize("registered_date", [None, "2025-02-08"])
-def test_pmc_bibliographic_metadata_survives_article_fetch(monkeypatch, matching_title, route, registered_date):
+@pytest.mark.parametrize("published_online", ["2024-12-19", "2024-12-19T23:58:00-0400"])
+def test_pmc_bibliographic_metadata_survives_article_fetch(
+    monkeypatch, matching_title, route, registered_date, published_online,
+):
     from local_deep_research.advanced_search_system.tools.fetch import build_fetch_tool
     from research_verify.evidence_fetch import EvidenceFetcher
     from research_verify.registration_access import RegistrationAccess
@@ -431,7 +434,7 @@ def test_pmc_bibliographic_metadata_survives_article_fetch(monkeypatch, matching
         <article-id pub-id-type="doi">{doi}</article-id>
         <title-group><article-title>{title}</article-title></title-group>
         <pub-date date-type="pub" publication-format="print"><year>2025</year><month>2</month></pub-date>
-        <pub-date pub-type="epub" iso-8601-date="2024-12-19"><year>2024</year></pub-date>
+        <pub-date pub-type="epub" iso-8601-date="{published_online}"><year>2024</year></pub-date>
         <pub-date date-type="accepted" iso-8601-date="2024-12-10"><year>2024</year></pub-date>
         <history><date date-type="received" iso-8601-date="2024-09-08"><year>2024</year></date></history>
         </article-meta></front><body><p>Observed values.</p></body></article>"""

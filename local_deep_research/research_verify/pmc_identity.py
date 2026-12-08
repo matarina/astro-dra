@@ -3,6 +3,7 @@ import re
 import hashlib
 import json
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from urllib.parse import urlparse
 from .retrieval import xml_text
 from .textutil import publication_date_bounds
@@ -198,6 +199,11 @@ def article_text(xml, record, pmid=None, *, require_body=False, include_graphic_
                 if not year or (day and not month):
                     continue
                 value = "-".join([year, *(part.zfill(2) for part in (month, day) if part)])
+            elif "T" in value:
+                try:
+                    value = datetime.fromisoformat(value).date().isoformat()
+                except ValueError:
+                    continue
             if (not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", value)
                     or not publication_date_bounds({"pubdate": value})):
                 continue
