@@ -868,7 +868,6 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
     )
     candidates = []
     for issue in eligible:
-        context = texts[int(issue['source_id'])]
         evidence_ids = issue.get('source_ids') or [issue['source_id']]
         original_ids = cited_indices(issue['statement'])
         replacement_ids = cited_indices(issue['replacement'])
@@ -903,8 +902,7 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
         candidate = {'original':issue['statement'],'replacement':issue['replacement'],
             'original_citation_ids':original_ids,'replacement_citation_ids':replacement_ids,
             'status':issue['status'],
-            'source_metadata':headers.get(int(issue['source_id']),''),
-            'source_id':issue['source_id'],'evidence_quote':issue['evidence_quote'],'source_context':context,
+            'source_id':issue['source_id'],'evidence_quote':issue['evidence_quote'],
             'source_ids':issue.get('source_ids') or [issue['source_id']],
             'evidence_sources':issue.get('evidence_sources') or [],
             'source_contexts':source_contexts,

@@ -148,6 +148,10 @@ def test_repair_confirmation_sees_only_literal_source_bound_contradicted_clauses
         assert candidates[0]["original_clause_to_check"] == [
             {"wording": "used two methods jointly", "source_id": 7},
         ]
+        [context] = candidates[0]["source_contexts"]
+        assert context["source_id"] == 7 and quote in context["context"]
+        assert "Survey 7" in context["metadata"]
+        assert "source_context" not in candidates[0] and "source_metadata" not in candidates[0]
         prompts.append(prompt)
         return '{"decisions":[{"candidate_index":0,"original_supported":true,"replacement_supported":true,"same_analysis":true}]}'
 
