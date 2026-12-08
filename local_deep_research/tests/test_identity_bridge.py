@@ -67,6 +67,46 @@ def test_partial_service_metadata_uses_converter_without_replacing_text():
     assert sources[0]['pmid']=='11' and sources[0]['content']=='Original snapshot.'
 
 
+def test_pubmed_locator_bridges_only_the_exact_doi_without_importing_evidence():
+    from research_verify.config import VerifyConfig
+    from research_verify.evidence_fetch import resolve_source_identities
+    from research_verify.publication import publish_report
+
+    sources = [
+        {'index': 1, 'link': 'https://europepmc.org/article/MED/11'},
+        {'index': 2, 'link': 'https://doi.org/10.1234/right', 'content': 'Publisher text.'},
+        {'index': 3, 'link': 'https://pubmed.ncbi.nlm.nih.gov/12/'},
+        {'index': 4, 'link': 'https://doi.org/10.1101/2025.01.01.123456', 'content': 'Preprint text.'},
+    ]
+    fetcher = EvidenceFetcher({})
+    fetcher.permit = lambda **kw: None
+    calls = []
+
+    def read(url, *, params, **kwargs):
+        calls.append(params['id'])
+        return '''<PubmedArticleSet>
+            <PubmedArticle><MedlineCitation><PMID>11</PMID><Article>
+            <ArticleTitle>Indexed publication</ArticleTitle>
+            <Abstract><AbstractText>Indexed abstract.</AbstractText></Abstract>
+            </Article></MedlineCitation><PubmedData><ArticleIdList>
+            <ArticleId IdType="doi">10.1234/right</ArticleId>
+            </ArticleIdList></PubmedData></PubmedArticle>
+            <PubmedArticle><MedlineCitation><PMID>12</PMID></MedlineCitation>
+            <PubmedData><ArticleIdList><ArticleId IdType="doi">10.1234/unrelated</ArticleId>
+            </ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'''
+
+    fetcher.read = read
+    resolve_source_identities(sources, fetcher, required_ids=set())
+    report = publish_report('Publisher text [1, 2]. Other sources [3, 4].', sources,
+                            cfg=VerifyConfig(enable_citation_qc=False))
+    assert calls == ['11,12']
+    assert sources[0]['record_provenance']['identifiers'] == {'pmid': '11', 'doi': '10.1234/right'}
+    assert 'abstract' not in sources[0] and 'content' not in sources[0]
+    assert sources[1]['content'] == 'Publisher text.'
+    assert 'doi' not in sources[2]
+    assert [row.original_indices for row in report.sources] == [[1, 2], [3], [4]]
+
+
 def test_matched_archive_returns_only_the_articles_own_identifiers():
     from research_verify.pmc_identity import article_text
 

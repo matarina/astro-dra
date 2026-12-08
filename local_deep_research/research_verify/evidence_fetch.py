@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .retrieval import html_text, xml_text, academic_snippet, epmc_contributors, pace
 from .pmc_identity import article_abstract, article_text
-from .source_identity import identity_fields, identity_provenance, reconcile_identities, source_kind
+from .source_identity import identity_fields, identity_provenance, reconcile_identities, source_kind, url_identifiers
 from .publisher_identity import nature_article_slug, normalized_pii, publisher_url_pii, source_piis
 from .textutil import extract_doi, normalize_title, publication_date_bounds
 from .source_relations import epmc_relations
@@ -1290,7 +1290,7 @@ def register_source(sources, source, register=None):
 
 
 def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
-    """Bridge cited PMC-only records using exact service metadata, not titles.
+    """Bridge article locators using exact service metadata.
 
     Keep text snapshots and allocated source IDs. Lookup failure is non-fatal;
     the caller supplies an independent bounded network budget.
@@ -1326,8 +1326,49 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
         except Exception as exc:
             if trace:trace.record('source_identity_bridge',{'source_index':source['index'],
                 'status':'unavailable','error_type':type(exc).__name__})
-    for source,resolved in zip(sources,reconcile_identities(sources)):
+    resolved_sources = reconcile_identities(sources)
+    doi_only = set()
+    pmid_only = {}
+    for source in resolved_sources:
+        if source['identity_status'] == 'conflict':
+            continue
+        ids = identity_fields(source)
+        locator = url_identifiers(source.get('link') or source.get('url'), declared_doi=ids.get('doi'))
+        if ids.get('doi') and not ids.get('pmid'):
+            if locator.get('doi') == ids['doi'] or source['identity_status'] == 'confirmed':
+                doi_only.add(ids['doi'])
+        elif ids.get('pmid') and not ids.get('doi') and locator.get('pmid') == ids['pmid']:
+            # A complete report can be written directly from the registry, with no agent draft.
+            if not required_ids or int(source['index']) in required_ids:
+                pmid_only.setdefault(ids['pmid'], []).append(source)
+    if doi_only and pmid_only and hasattr(fetcher, '_pubmed_records'):
+        try:
+            indexed = fetcher._pubmed_records(list(pmid_only)[:24])
+        except (OSError, ValueError, ET.ParseError) as exc:
+            indexed = {}
+            if trace:
+                trace.record('source_identity_bridge', {'status': 'pubmed_unavailable', 'error_type': type(exc).__name__})
+        matched = False
+        for pmid, record in indexed.items():
+            found = identity_fields(record)
+            if found.get('pmid') != pmid or found.get('doi') not in doi_only:
+                continue
+            for source in pmid_only[pmid]:
+                ids = identity_fields(source)
+                if any(found[k] != ids[k] for k in found.keys() & ids.keys()):
+                    continue
+                source.update({k: v for k, v in found.items() if not source.get(k)})
+                source.setdefault('record_provenance', record['record_provenance'])
+                matched = True
+                if trace:
+                    trace.record('source_identity_bridge', {'source_index': source['index'],
+                                 'status': 'resolved', 'identifiers': found, 'provider': 'pubmed'})
+        if matched:
+            resolved_sources = reconcile_identities(resolved_sources)
+    for source,resolved in zip(sources,resolved_sources):
         source.update({k:v for k,v in identity_fields(resolved).items() if not source.get(k)})
+        if resolved.get('record_provenance'):
+            source.setdefault('record_provenance', resolved['record_provenance'])
 
 
 def resolve_versions(sources, fetcher, *, register=None, trace=None):
