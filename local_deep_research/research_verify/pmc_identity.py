@@ -663,8 +663,12 @@ def publisher_html_view(page, url):
         declared = document.select_one('meta[name="citation_pdf_url" i][content]')
         links = []
         if declared:
+            landing = urlsplit(url)
             target = urlsplit(urljoin(url, declared["content"]))
-            if target.scheme == "https" and target.netloc == urlsplit(url).netloc and target.geturl() != url:
+            if (landing.scheme == "https" and target.scheme == "http"
+                    and target.netloc == landing.netloc):
+                target = target._replace(scheme="https")
+            if target.scheme == "https" and target.netloc == landing.netloc and target.geturl() != url:
                 links.append(target._replace(fragment="").geturl())
         dc_abstract = document.select_one('meta[name="dcterms.abstract" i][content]')
         return "", summary or (dc_abstract["content"].strip() if dc_abstract else ""), links

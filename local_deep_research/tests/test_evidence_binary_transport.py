@@ -67,7 +67,8 @@ def test_open_locations_resolves_legacy_handle_links_over_https(monkeypatch):
     ]
 
 
-def test_known_doi_keeps_room_for_the_repository_and_its_pdf(monkeypatch):
+@pytest.mark.parametrize("scheme", ["https", "http"])
+def test_known_doi_keeps_room_for_the_repository_and_its_pdf(monkeypatch, scheme):
     import json
     from research_verify import article_routes
 
@@ -76,6 +77,7 @@ def test_known_doi_keeps_room_for_the_repository_and_its_pdf(monkeypatch):
     doi_url = f"https://doi.org/{doi}"
     location = "https://repository.example.org/items/field"
     pdf = "https://repository.example.org/bitstreams/field/download"
+    declared_pdf = pdf.replace("https", scheme, 1)
     sources = {
         "elink.fcgi": {"linksets": []},
         "esummary.fcgi": {"result": {"401": {"uid": "401", "title": title, "articleids": []}}},
@@ -87,7 +89,7 @@ def test_known_doi_keeps_room_for_the_repository_and_its_pdf(monkeypatch):
         location: (f'<meta name="generator" content="DSpace 7.6">'
                    f'<meta name="citation_doi" content="{doi}">'
                    f'<meta name="citation_title" content="{title}">'
-                   f'<meta name="citation_pdf_url" content="{pdf}">'),
+                   f'<meta name="citation_pdf_url" content="{declared_pdf}">'),
         pdf: "%PDF-1.7",
     }
     requested = []
