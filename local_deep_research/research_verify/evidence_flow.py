@@ -57,7 +57,10 @@ def normalize_atom_checks(atoms):
 def required_sources(draft, sources):
     required = set(cited_indices(draft))
     for source in sources:
-        if int(source['index']) in required:
+        index = int(source['index'])
+        if any(quote in draft for quote in source.get('_draft_reference_quotes', ())):
+            required.add(index)
+        if index in required:
             required.update(int(v['index']) for v in source.get('publication_versions') or [])
     return required
 
@@ -1938,7 +1941,8 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     if plan:
         trace.record("task_plan", plan)
         question += "\n\n" + describe_plan(plan)
-        plan_evidence_gaps(handler, plan, sources, draft, trace, custom_fetcher, user_request=user_request)
+        plan_evidence_gaps(handler, plan, sources, draft, trace, custom_fetcher,
+                           user_request=user_request, register=register)
     # The retrieval query can include delegated searches and inferred fields.
     # Preserve the user's own words separately at the writing boundary.
     research_context = question.removeprefix(user_request).strip()

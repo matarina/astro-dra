@@ -251,10 +251,123 @@ def _read_subtask_article(index, question, deadline, trace, collector, settings)
         lock.release()
 
 
-def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, user_request=""):
+def recover_draft_references(handler, sources, draft, trace, register):
+    """Confirm missing named articles before choosing the writer's source material."""
+    import re
+    from xml.etree.ElementTree import ParseError
+
+    from .evidence_fetch import EvidenceFetcher, register_source
+    from .source_identity import identity_provenance
+    from .textutil import normalize_title
+
+    draft_excerpt = draft[:24_000]
+    cited = set(cited_indices(draft_excerpt))
+    if not cited:
+        return False
+    confirmed = [source for source in sources if identity_provenance(source)["status"] == "confirmed"]
+    available = {source["index"]: {key: source.get(key) for key in ("title", "journal", "pubdate", "pmid", "doi")}
+                 for source in confirmed if int(source["index"]) in cited}
+    if not available:
+        return False
+    lookup = EvidenceFetcher(handler.settings_snapshot, seconds=12, requests=4, allow_browser=False)
+    try:
+        lookup.permit(engine="pubmed")
+        reply = object_reply(handler._invoke_text(
+            "Check bibliography only in this unverified research draft. Locate named papers that "
+            "are attributed to a different paper, or clearly identified papers missing from the available records. "
+            "An earlier study cited for comparison need not be the paper being discussed. "
+            "Copy the shortest continuous draft passage containing the study name, journal, year, and a citation "
+            "number when present. Copy these fields as written. Include the PMID only if the same passage "
+            "states it as a bibliographic identifier, including in a table. Never infer a title, journal, year, or PMID. "
+            'Return only JSON {"reference_lookups":[{"title":"verbatim name","journal":"verbatim journal",'
+            '"year":2025,"pmid":"","draft_quote":"verbatim passage"}]}. Return an empty list if none qualify.'
+            f"\n\nDraft:\n{draft_excerpt}\n\nExisting records by source number:\n"
+            + json.dumps(available, ensure_ascii=False), trace=trace, stage="draft_bibliography",
+        )).get("reference_lookups")
+    except Exception as exc:
+        trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__})
+        return False
+    if not isinstance(reply, list):
+        return False
+
+    leads = {}
+    for item in reply[:12]:
+        if not isinstance(item, dict):
+            continue
+        quote, title, journal = (item.get(key) for key in ("draft_quote", "title", "journal"))
+        if not all(isinstance(value, str) and value.strip() for value in (quote, title, journal)):
+            continue
+        year = str(item.get("year", ""))
+        pmid = str(item.get("pmid") or "")
+        if (len(title) > 300 or len(journal) > 160 or len(quote) > 800 or draft_excerpt.count(quote) != 1
+                or title not in quote or journal not in quote or not re.fullmatch(r"[12][0-9]{3}", year)
+                or not re.search(r"(?<![0-9])" + year + r"(?![0-9])", quote)
+                or (pmid and (not re.fullmatch(r"[1-9][0-9]{0,9}", pmid)
+                              or not re.search(r"(?<![0-9])" + pmid + r"(?![0-9])", quote)))):
+            continue
+        title, journal = normalize_title(title), normalize_title(journal)
+        if title and journal:
+            leads.setdefault((title, journal, year, pmid), set()).add(quote)
+
+    indexed = {identity_fields(source).get("pmid"): source for source in confirmed}
+    missing = list(dict.fromkeys(pmid for _, _, _, pmid in leads if pmid and pmid not in indexed))
+    if missing:
+        try:
+            indexed.update(lookup._pubmed_records(missing))
+        except (OSError, ValueError, ParseError) as exc:
+            trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__, "requested_pmids": missing})
+
+    recovered = []
+    for (title, journal, year, pmid), quotes in leads.items():
+        if pmid:
+            options = [indexed[pmid]] if pmid in indexed else []
+        else:
+            options = confirmed
+
+        def matches(source):
+            label = normalize_title(source.get("title"))
+            short_title = normalize_title((source.get("title") or "").partition(":")[0])
+            years = source.get("publication_years") or [str(source.get("pubdate") or "")[:4]]
+            return (year in years and journal == normalize_title(source.get("journal") or source.get("journal_ref"))
+                    and (title in {label, short_title} or (pmid and label.startswith(title + " "))))
+
+        found = [source for source in options if matches(source)]
+        if not found and not pmid and lookup.remaining >= 2:
+            terms = " AND ".join(f"{word}[ti]" for word in title.split())
+            try:
+                search = json.loads(lookup.read(
+                    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", service="pubmed",
+                    params={"db": "pubmed", "retmode": "json", "retmax": 3,
+                            "term": f'{terms} AND "{journal}"[ta] AND {year}[dp]'},
+                )).get("esearchresult", {})
+                pmids = search.get("idlist") or []
+                if 0 < len(pmids) <= 3 and str(search.get("count")) == str(len(pmids)) and all(
+                        isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,9}", value) for value in pmids):
+                    records = lookup._pubmed_records(pmids)
+                    if set(records) == set(pmids):
+                        found = [source for source in records.values() if matches(source)]
+            except (OSError, ValueError, ParseError) as exc:
+                trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__, "title": title})
+        if len(found) != 1 or not found[0].get("abstract"):
+            continue
+        source = found[0]
+        if not source.get("index"):
+            source = register_source(sources, {**source, "link": source["abstract_url"],
+                                              "content_type": "abstract"}, register=register)
+        if all(int(source["index"]) in cited_indices(quote) for quote in quotes):
+            continue
+        source["_draft_reference_quotes"] = sorted(set(source.get("_draft_reference_quotes", ())) | quotes)
+        recovered.append({"source_id": source["index"], "pmid": source.get("pmid"), "title": source["title"]})
+    if recovered:
+        trace.record("draft_bibliography_recovered", {"records": recovered})
+    return bool(recovered)
+
+
+def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, user_request="", register=None):
+    recovered = recover_draft_references(handler, sources, draft, trace, register) if draft else False
     questions = [item.get("question") for item in plan.get("questions", []) if item.get("question")]
     if not questions:
-        return False
+        return recovered
     by_id = {int(source["index"]): source for source in sources}
     cited = cited_indices(draft)
     ranked = list(dict.fromkeys([*cited, *(int(s["index"]) for s in sources if s.get("_screened_task"))]))
@@ -264,7 +377,7 @@ def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, us
         ranked = [int(sources[0]["index"])]
     candidates = {index: by_id[index] for index in ranked if index in by_id and identity_fields(by_id[index])}
     if not candidates:
-        return False
+        return recovered
     per_source = 42_000 // len(candidates)
     previews = []
     for index, source in candidates.items():
@@ -297,15 +410,15 @@ Sources:
         gaps = object_reply(handler._invoke_text(prompt, trace=trace, stage="task_evidence_gaps")).get("gaps")
     except Exception as error:
         trace.record("task_evidence_gaps_unavailable", {"error_type": type(error).__name__})
-        return False
+        return recovered
     if not isinstance(gaps, list):
-        return False
+        return recovered
     targets = [(item["source_id"], item["question"][:900]) for item in gaps[:8]
                if (isinstance(item, dict) and type(item.get("source_id")) is int
                    and item["source_id"] in candidates and isinstance(item.get("question"), str)
                    and item["question"].strip())]
     trace.record("task_evidence_gaps", {"targets": targets})
-    return gather_evidence(handler, sources, targets, trace, "task_evidence_reread", fetcher)
+    return gather_evidence(handler, sources, targets, trace, "task_evidence_reread", fetcher) or recovered
 
 
 OPEN_COVERAGE_STATES = ("partial", "evidence_gap", "missing", "unchecked")

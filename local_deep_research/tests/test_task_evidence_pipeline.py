@@ -327,6 +327,51 @@ def test_reread_planner_sees_later_candidates_within_its_budget(monkeypatch):
     assert targets == [(100, "Methods group sizes")]
 
 
+def test_draft_bibliography_verifies_leads_before_handing_their_evidence_to_the_writer(monkeypatch):
+    from research_verify.evidence_fetch import from_epmc
+    from research_verify.evidence_flow import required_sources
+
+    named = "River Temperatures (Water Studies, 2024) reports measurements [1]."
+    exact = "Lake turbidity (Water Studies, 2024, PMID 101) examined seasonal variation."
+    sources = [dict(from_epmc({"source": "MED", "id": "900", "title": "Soil survey"}), index=1)]
+    titles = {"101": "Lake turbidity over a growing season", "102": "River Temperatures: A survey",
+              "103": "River Temperatures are important"}
+    requests = []
+
+    def read(self, url, *, params, service):
+        assert service == "pubmed"
+        requests.append(params)
+        if url.endswith("esearch.fcgi"):
+            assert params["term"] == 'river[ti] AND temperatures[ti] AND "water studies"[ta] AND 2024[dp]'
+            return '{"esearchresult":{"count":"2","idlist":["102","103"]}}'
+        assert url.endswith("efetch.fcgi")
+        articles = [f"""<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article>
+          <ArticleTitle>{titles[pmid]}</ArticleTitle><Abstract><AbstractText>Article evidence.</AbstractText></Abstract>
+          <Journal><Title>Water Studies</Title><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal>
+          </Article></MedlineCitation></PubmedArticle>""" for pmid in params["id"].split(",")]
+        return "<PubmedArticleSet>" + "".join(articles) + "</PubmedArticleSet>"
+
+    def invoke(prompt, *, trace, stage):
+        assert stage == "draft_bibliography" and "Soil survey" in prompt
+        return json.dumps({"reference_lookups": [
+            {"title": "Invented title", "journal": "Water Studies", "year": 2024, "pmid": "777",
+             "draft_quote": "Invented title (Water Studies, 2024, PMID 777) [1]."},
+            {"title": "River Temperatures", "journal": "Water Studies", "year": 2024, "draft_quote": named},
+            {"title": "Lake turbidity", "journal": "Water Studies", "year": 2024, "pmid": "101", "draft_quote": exact},
+        ]})
+
+    monkeypatch.setattr(EvidenceFetcher, "permit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(EvidenceFetcher, "read", read)
+    handler = SimpleNamespace(settings_snapshot={}, _invoke_text=invoke)
+    trace = SimpleNamespace(record=lambda *args: None)
+    assert plan_evidence_gaps(handler, {}, sources, named + "\n\n" + exact, trace)
+    assert [request.get("id") for request in requests] == ["101", None, "102,103"]
+    assert [source["pmid"] for source in sources] == ["900", "102", "101"]
+    assert required_sources(named, sources) == {1, 2}
+    assert required_sources(exact, sources) == {3}
+    assert required_sources("An unrelated account [1].", sources) == {1}
+
+
 @pytest.mark.parametrize("report", [
     "The reading intervention enrolled 26 pupils. The comparison group enrolled 20 pupils [7].",
     "- Reading intervention: 26 pupils.\n- Comparison group: 20 pupils [7].",
