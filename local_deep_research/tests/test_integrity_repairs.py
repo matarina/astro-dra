@@ -1019,3 +1019,30 @@ def test_late_metric_order_keeps_existing_cutoff_and_does_not_repeat_lookup(monk
 
     assert c.journal_selection == {**cutoff, "order": "descending"}
     assert calls == [("1", cutoff)]
+
+
+def test_late_writer_source_keeps_the_registration_receipt():
+    from research_verify.evidence_fetch import register_source
+    from research_verify.task_eligibility import assess_eligibility
+
+    title = "River temperature observations"
+    fetched = {"title": title, "pmid": "101", "journal": "Water Studies"}
+    selection = {"year": "2024", "minimum": 10, "operator": ">"}
+    receipt = {"status": "found", "requested_metric_year": "2024",
+               "metric_year": 2024, "impact_factor": 12.1, "passes_threshold": True}
+    registered = {**fetched, "index": "8", "_jcr_check": receipt}
+
+    def register(source, engine):
+        assert (source, engine) == (fetched, "evidence_supplement")
+        return registered
+
+    sources = []
+    source = register_source(sources, fetched, register)
+    assert source is not registered
+    assert source["_jcr_check"] == receipt
+    assert register_source(sources, fetched, register) is source
+    assert sources == [source]
+    ledger = assess_eligibility(None, {}, [], sources, SimpleNamespace(record=lambda *args: None),
+                                {8}, journal_selection=selection)
+    assert ledger[8]["status"] == "confirmed"
+    assert ledger[8]["impact_factor"] == 12.1

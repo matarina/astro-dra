@@ -2552,7 +2552,22 @@ class LangGraphAgentStrategy(BaseSearchStrategy):
                     writer_query += "\nDelegated evidence searches still incomplete: " + json.dumps(pending, ensure_ascii=False)
                 writer_handler = getattr(self.citation_handler, "_handler", self.citation_handler)
                 writer_handler.search_records = search_records or []
-                writer_handler.source_registrar = self.collector.find_or_add_result
+
+                def register_writer_source(source, engine_name):
+                    index = self.collector.find_or_add_result(source, engine_name)
+                    record = {**source, "index": str(index)}
+                    registered = self.collector.snapshot((index,)).find_by_index(index)
+                    checks = self.collector.journal_checks
+                    scope = metric_context
+                    # A duplicate may retain older journal metadata in the collector.
+                    journal_fields = ("journal", "journal_ref", "container_title", "issn", "eissn", "essn")
+                    if any(record.get(field) != registered.get(field) for field in journal_fields):
+                        checks = {}
+                        if not scope and (request := self.collector.task_plan.get("registration_jif")):
+                            scope = {"year": request["year"]}
+                    return next(sources_with_journal_receipts((record,), checks, scope))
+
+                writer_handler.source_registrar = register_writer_source
                 writer_handler.task_question = query
                 writer_handler.task_plan = getattr(self.collector, "task_plan", {})
                 writer_handler.journal_selection = journal_selection

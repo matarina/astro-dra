@@ -1247,11 +1247,12 @@ def register_source(sources, source, register=None):
             if same_url and (language := source.get('_publisher_language')):
                 existing.setdefault('_publisher_language', language)
             return existing
-    index = register(source, 'evidence_supplement') if register else max([int(s['index']) for s in sources] + [0]) + 1
+    registration = register(source, 'evidence_supplement') if register else max([int(s['index']) for s in sources] + [0]) + 1
+    index = registration["index"] if isinstance(registration, dict) else registration
     for existing in sources:
         if int(existing['index']) == int(index):
             return existing
-    record = {**source, 'index':str(index)}
+    record = dict(registration) if isinstance(registration, dict) else {**source, 'index':str(index)}
     sources.append(record)
     return record
 
