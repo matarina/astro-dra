@@ -101,7 +101,8 @@ def gather_evidence(handler, sources, targets, trace, stage, fetcher=None, *, mo
                     supplements, _ = supplement_passages(
                         text, question, lambda prompt: handler._invoke_text(
                             prompt, trace=trace, stage="supplement_passage_selection"))
-                    passages.extend(dict(passage, url=supplement_url) for passage in supplements)
+                    passages.extend(dict(passage, url=supplement_url, supplementary=True)
+                                    for passage in supplements)
             except Exception as error:
                 trace.record("supplement_read_unavailable", {
                     "source_id": index, "error_type": type(error).__name__})

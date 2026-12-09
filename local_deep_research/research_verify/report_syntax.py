@@ -90,7 +90,10 @@ _BIBLIOGRAPHY_ENTRY = re.compile(r"(?:[-*] +)?" + NUMERIC_LABEL.pattern + r"[ \t
 _FULLWIDTH_BIBLIOGRAPHY_ENTRY = re.compile(
     r"(?:[-*] +)?(?:" + NUMERIC_LABEL_WITH_FULLWIDTH.pattern + r")[ \t]+\S"
 )
-_BIBLIOGRAPHY_FIELD = re.compile(r"(?:URL|DOI|PMID|Status|Identity):\s+\S")
+_BIBLIOGRAPHY_FIELD = re.compile(
+    r"(?:URL|DOI|PMID|Status|Identity|Cited copy):\s+\S"
+    r"|- Acquired supplementary material for \[\d+\]:\s+<https?://\S+>"
+)
 
 
 def _bibliography(report, start, heading_end, limit, *, fullwidth_brackets):

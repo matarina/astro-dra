@@ -400,7 +400,7 @@ def _compact_citations(
 ) -> tuple[str, list[dict]]:
     """Number resolved Markdown citations in first-use order."""
     from research_verify.evidence import SourceLookup, paper_identity
-    from research_verify.publication import SourceCollector, safe_url
+    from research_verify.publication import SourceCollector, acquired_supplement_urls, safe_url
     from research_verify.report_syntax import citation_spans
     from research_verify.source_identity import identity_fields, reconcile_identities
 
@@ -451,6 +451,10 @@ def _compact_citations(
 
     for entry in selected:
         originals = {index: lookup.find_by_index(int(index)) for index in entry["original_indices"]}
+        if links := acquired_supplement_urls(originals.values()):
+            entry["supplement_urls"] = links
+        else:
+            entry.pop("supplement_urls", None)
         manuscript_urls = {
             index: url for index, source in originals.items()
             if source.get("_body_version") == "acceptedVersion"
@@ -2078,7 +2082,9 @@ def run_research_process(research_id, query, mode, **kwargs):
             # assign new citation numbers in first-appearance order. The
             # generated Sources tail is intentionally discarded and rebuilt
             # from this compact list by report assembly.
-            all_links = list(system.all_links_of_system)
+            from research_verify.publication import collect_publication_sources
+
+            all_links = collect_publication_sources(system, list(system.all_links_of_system))
             try:
                 formatter = get_citation_formatter()
                 source_start, _ = formatter._find_sources_section(

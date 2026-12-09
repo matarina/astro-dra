@@ -38,6 +38,10 @@ def legacy_cited_indices(body: str) -> list[int]:
     return list(seen)
 
 
+def format_supplement_links(index, urls) -> list[str]:
+    return [f"- Acquired supplementary material for [{index}]: <{url}>" for url in urls]
+
+
 def format_sources(sources) -> str:
     confirmed, unconfirmed = [], []
     for source in sources:
@@ -68,6 +72,10 @@ def format_sources(sources) -> str:
         # A paragraph label stays inside the enclosing bibliography at any
         # heading depth; it must not reopen prose claim extraction.
         sections.append("**Sources with unconfirmed identity**\n\n" + "\n\n".join(unconfirmed))
+    links = [line for source in sources for line in
+             format_supplement_links(source.index, getattr(source, "supplement_urls", ()))]
+    if links:
+        sections.append("\n".join(links))
     return "\n\n".join(sections)
 
 
@@ -159,6 +167,10 @@ def render_report_current(body: str, sources, *, expand_ranges=True, expand_mixe
         additional = format_sources([s for s in sources if s.index not in present])
         replacement = existing
         if additional:replacement += "\n\n"+additional
+        links = [line for source in sources if source.index in present for line in
+                 format_supplement_links(source.index, getattr(source, "supplement_urls", ()))]
+        if links:
+            replacement = replacement.rstrip() + "\n\n" + "\n".join(links) + "\n"
         if section.end < len(body) and not replacement.endswith("\n\n"):
             replacement += "\n\n"
         body = body[:section.heading_end]+replacement+body[section.end:]

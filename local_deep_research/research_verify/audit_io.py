@@ -50,6 +50,11 @@ def _source_for_audit(source):
         else:
             result[key] = value
     result["canonical_url"] = canonical_url(result.get("link") or result.get("url"))
+    from .publication import acquired_supplement_urls
+    if links := acquired_supplement_urls((source,)):
+        result["supplement_urls"] = links
+    else:
+        result.pop("supplement_urls", None)
     try:
         from .evidence_cards import build_source_card
         result["evidence_card"] = build_source_card(source)

@@ -72,7 +72,12 @@ def assemble_full_report(
 
     parts = [body]
 
-    if not bibliography:
+    if bibliography:
+        links = _build_sources_markdown(research, db_session, supplementary_only=True)
+        if links:
+            end = bibliography[-1].end
+            parts[0] = body[:end].rstrip() + "\n\n" + links + "\n\n" + body[end:].lstrip("\n")
+    else:
         # Let any failure propagate: the callers already wrap this in a
         # try/except that returns HTTP 500. Swallowing it here would emit a
         # report that looks complete but is silently missing all sources.
@@ -113,7 +118,7 @@ def _build_metrics_markdown(research: ResearchHistory) -> str:
 
 
 def _build_sources_markdown(
-    research: ResearchHistory, db_session: Session
+    research: ResearchHistory, db_session: Session, *, supplementary_only: bool = False
 ) -> str:
     """Render the Sources block from the ``research_resources`` table.
 
@@ -131,10 +136,12 @@ def _build_sources_markdown(
         .all()
     )
 
-    from research_verify.publication import safe_url
+    from research_verify.citation_display import format_supplement_links
+    from research_verify.publication import acquired_supplement_urls, safe_url
 
     all_links: List[Dict[str, Any]] = []
     cited_copies: list[str] = []
+    supplements: list[str] = []
     missing_index_count = 0
     for fallback_idx, r in enumerate(resources, start=1):
         # Defensive: legacy rows may have stored metadata as a string.
@@ -159,6 +166,8 @@ def _build_sources_markdown(
                 "journal_quality": original.get("journal_quality"),
             }
         )
+        if str(index).isdigit():
+            supplements.extend(format_supplement_links(index, acquired_supplement_urls((original,))))
         variants = original.get("original_urls")
         if isinstance(variants, dict) and str(index).isdigit():
             for url in dict.fromkeys(safe_url(value) for value in variants.values()):
@@ -178,7 +187,12 @@ def _build_sources_markdown(
             len(resources),
         )
 
-    return "\n\n".join(filter(None, (format_links_to_markdown(all_links), "\n".join(cited_copies))))
+    if supplementary_only:
+        return "\n".join(supplements)
+    sources_md = format_links_to_markdown(all_links)
+    if supplements:
+        sources_md = sources_md.rstrip()
+    return "\n\n".join(filter(None, (sources_md, "\n".join(cited_copies + supplements))))
 
 
 def _format_source_link(row: ResearchResource) -> Optional[Dict[str, str]]:

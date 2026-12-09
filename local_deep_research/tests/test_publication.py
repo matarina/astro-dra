@@ -98,6 +98,60 @@ def test_publication_groups_accepted_manuscript_without_replacing_cited_copy(fir
     )
 
 
+
+def test_acquired_supplement_follows_its_paper_in_saved_report():
+    from local_deep_research.text_optimization import CitationFormatter, CitationMode
+    from local_deep_research.web.services.report_assembly_service import assemble_full_report
+    from local_deep_research.web.services.research_service import _compact_citations
+    from research_verify.audit_io import publication_sources
+    from research_verify.report_syntax import citation_spans
+
+    paper = "https://doi.org/10.1234/test"
+    appendix = "https://example.org/appendix.docx"
+    archive = "https://example.org/europepmc/PMC1234#appendix.xlsx"
+    uncited = "https://example.org/uncited.zip"
+    records = [
+        {**source(7), "_evidence_passages": [{"url": appendix, "supplementary": True},
+                                             {"url": "https://example.org/article-body"},
+                                             {"url": "javascript:alert(1)", "supplementary": True}]},
+        {**source(9), "_evidence_passages": [{"url": appendix, "supplementary": True},
+                                             {"url": archive, "supplementary": True}]},
+        {**source(8), "doi": "10.1234/other", "link": "https://doi.org/10.1234/other",
+         "_evidence_passages": [{"url": uncited, "supplementary": True}]},
+    ]
+    draft = "The two extracts record the method [7, 9]."
+    sources_section = "\n\n## Sources\n\n[7] Primary study\n"
+    label = f"- Acquired supplementary material for [1]: <{appendix}>"
+    cfg = VerifyConfig(enable_citation_qc=False)
+    sealed = publish_report(draft + sources_section, records, cfg=cfg)
+    assert len(sealed.sources) == 1
+    assert sealed.sources[0].supplement_urls == [appendix, archive]
+    assert sealed.content.count(label) == 1
+    assert [span.indices for span in citation_spans(sealed.content, require_entries=True)] == [(1,)]
+    assert validate_publication(sealed.content, sealed.metadata()) == sealed
+    invalid = sealed.metadata()
+    invalid[KEY]["sources"][0]["supplement_urls"].append("javascript:alert(1)")
+    with pytest.raises(ValueError, match="publication_supplement_url_invalid"):
+        validate_publication(sealed.content, invalid)
+
+    formatter = CitationFormatter(mode=CitationMode.NUMBER_HYPERLINKS)
+    rendered, saved = _compact_citations(draft, publication_sources(records), formatter)
+    assert rendered == f"The two extracts record the method [[1]]({paper})."
+    assert len(saved) == 1 and saved[0]["supplement_urls"] == [appendix, archive]
+    rows = [SimpleNamespace(url=paper, title=saved[0]["title"],
+                            resource_metadata={"original_data": saved[0]})]
+    query = SimpleNamespace(all=lambda: rows)
+    query.order_by = query.filter_by = lambda *args, **kwargs: query
+    database = SimpleNamespace(query=lambda _: query)
+    for bibliography in ("", sources_section.replace("[7]", "[1]")):
+        row = SimpleNamespace(id="report", report_content=rendered + bibliography, research_meta={}, completed_at=None)
+        full = assemble_full_report(row, database)
+        assert full.startswith(rendered)
+        assert full.count(label) == 1
+        assert archive in full and uncited not in full and "article-body" not in full
+        assert [span.indices for span in citation_spans(full, require_entries=True)] == [(1,)]
+
+
 @pytest.mark.parametrize("prose", [
     "Database (https://example.org/archive_(final))[7].",
     "数据表（https://example.org/archive）。[7]",

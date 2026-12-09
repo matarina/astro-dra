@@ -37,6 +37,7 @@ class PublishedSource(BaseModel):
     title: str = ""
     url: str = ""
     original_urls: dict[int, str] = Field(default_factory=dict)
+    supplement_urls: list[str] = Field(default_factory=list)
     source_kind: str = "unknown"
     document_type: str = "unknown"
     status: str = "unverified"
@@ -165,6 +166,19 @@ def safe_url(value) -> str:
         return ""
     return value.replace("(", "%28").replace(")", "%29").replace(" ", "%20").replace("\n","").replace("\r","")
 
+def acquired_supplement_urls(sources) -> list[str]:
+    urls = {}
+    for source in sources:
+        # The reduced publication records carry the links without the passage text.
+        saved = source.get("supplement_urls")
+        if isinstance(saved, list):
+            urls.update(dict.fromkeys(url for value in saved if (url := safe_url(value))))
+        for passage in source.get("_evidence_passages") or ():
+            if (isinstance(passage, dict) and passage.get("supplementary") is True
+                    and (url := safe_url(passage.get("url")))):
+                urls[url] = None
+    return list(urls)
+
 def withheld(reason: str) -> Publication:
     """Compatibility helper for historical callers; new research never gates on QC."""
     revision = RevisionResult(status="withheld", reason_code=reason, body_sha256=digest(""))
@@ -272,6 +286,8 @@ def _publish_report(draft: str, sources: list[dict], model=None, cfg: VerifyConf
     if _schema_version in {"2.8", "2.9", "2.10", "2.11"}:
         for published in selected:
             originals = {index: collector.find_by_index(index) for index in published.original_indices}
+            if _schema_version == "2.11":
+                published.supplement_urls = acquired_supplement_urls(originals.values())
             manuscript_urls = {
                 index: url for index, source in originals.items()
                 if source.get("_body_version") == "acceptedVersion"
@@ -391,6 +407,8 @@ def validate_publication(content: str, metadata: dict | None) -> Publication:
             if (not source.original_urls.keys() <= set(source.original_indices)
                     or any(not url or url != safe_url(url) for url in source.original_urls.values())):
                 raise ValueError("publication_source_version_url_invalid")
+            if any(not url or url != safe_url(url) for url in source.supplement_urls):
+                raise ValueError("publication_supplement_url_invalid")
         if modern:
             rendered = render_report_current(publication.report_body, publication.sources, **syntax,
                                              number_table_source_ids=publication.schema_version == "2.11")
