@@ -312,6 +312,31 @@ def test_follow_trial_uses_author_reference_and_verified_registration(
         assert len(sources) == 1
 
 
+@pytest.mark.parametrize(("source_text", "quote", "matched"), [
+    ("The sensors measured air temperature directly.", "the sensors measured air temperature directly.", True),
+    ("The sensors measured air temperature directly.", "the sensors measured land temperature directly.", False),
+    ("The sensors measured air temperature directly. The sensors measured air temperature directly.",
+     "the sensors measured air temperature directly.", False),
+    ("CD45 selects the relevant population.", "cD45 selects the relevant population.", False),
+])
+def test_eligibility_recovers_only_a_unique_sentence_capitalization(monkeypatch, source_text, quote, matched):
+    source = {"index": "1", "title": "Measurement study"}
+    plan = {"eligibility": [{"criterion": "Reports the requested measurement"}]}
+    handler = SimpleNamespace(
+        _invoke_text=lambda *args, **kwargs: json.dumps(
+            {"checks": [{"source_id": 1, "criterion_id": 1, "status": "supported", "quotes": [quote]}]},
+        ),
+    )
+    monkeypatch.setattr("research_verify.generation._source_blocks", lambda *args: iter([(1, source_text)]))
+    result = assess_eligibility(handler, plan, [], [source], SimpleNamespace(record=lambda *args: None), {1})
+
+    if matched:
+        assert result[1]["status"] == "confirmed"
+        assert result[1]["criteria"][1]["quote"] == source_text
+    else:
+        assert result[1]["status"] == "pending"
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 

@@ -172,6 +172,11 @@ Sources:
                 if not isinstance(quote, str) or not quote.strip():
                     break
                 start = block.find(quote)
+                if start < 0 and re.match(r"[a-z][a-z]+\s+[A-Za-z]", quote):
+                    sentence_case = quote[0].upper() + quote[1:]
+                    if block.count(sentence_case) == 1:
+                        quote = sentence_case
+                        start = block.find(quote)
                 if start < 0 and index in pdf_bodies:
                     header, marker, remainder = block.partition("BEGIN SOURCE TEXT\n")
                     body, end, _ = remainder.rpartition("\nEND SOURCE TEXT")
