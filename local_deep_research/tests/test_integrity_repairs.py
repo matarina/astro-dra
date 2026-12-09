@@ -1071,3 +1071,49 @@ def test_late_writer_source_keeps_the_registration_receipt():
                                 {8}, journal_selection=selection)
     assert ledger[8]["status"] == "confirmed"
     assert ledger[8]["impact_factor"] == 12.1
+
+
+@pytest.mark.parametrize(("fragment", "expected"), [
+    ("**Participants:** The study recruited 50 residents [1].", "Participants"),
+    ("受试者：研究纳入了 50 名居民[1]。", "受试者"),
+    ("The data show this: recruitment slowed in March [1].", None),
+    ("https://example.org:8080/example", None),
+    ("08:30 The study started [1].", None),
+    ("**Participants [1]:** The study recruited 50 residents.", None),
+    ("| **Participants:** The study recruited 50 residents [1]. |", None),
+])
+def test_local_revision_recognizes_explicit_inline_labels(fragment, expected):
+    from research_verify.writer_revision import split_inline_label
+
+    match = split_inline_label(fragment)
+    assert (match[2] if match else None) == expected
+
+
+@pytest.mark.parametrize("label_verdict", [True, False, None])
+def test_repair_confirmation_requires_support_for_an_inline_label(label_verdict):
+    quote = "The median tree height was 12 metres."
+    original = "**Mean height:** The mean tree height was 12 metres [7]."
+    replacement = "**Median height:** The median tree height was 12 metres [7]."
+    material = format_source_documents([SimpleNamespace(
+        page_content=quote,
+        metadata={"index": 7, "title": "Tree survey", "source": "https://example.org/survey"},
+    )])
+    issue = {"statement": original, "replacement": replacement, "status": "contradiction",
+             "source_id": 7, "evidence_quote": quote, "inline_label_revision": True}
+
+    def invoke(prompt, **options):
+        candidate, = json.loads(prompt.rsplit("\nCandidates:\n", 1)[1])
+        assert candidate["original_inline_label"] == "Mean height"
+        assert candidate["replacement_inline_label"] == "Median height"
+        decision = {"candidate_index": 0, "original_supported": False,
+                    "replacement_supported": True, "same_analysis": True}
+        if label_verdict is not None:
+            decision["replacement_inline_label_supported"] = label_verdict
+        return json.dumps({"decisions": [decision], "needs_evidence": []})
+
+    result, applied, pending = confirm_repairs(
+        SimpleNamespace(_invoke_text=invoke), original, [issue], material, "What was reported?", DISABLED,
+    )
+    assert result == (replacement if label_verdict is True else original)
+    assert bool(applied) is (label_verdict is True)
+    assert bool(pending) is (label_verdict is not True)

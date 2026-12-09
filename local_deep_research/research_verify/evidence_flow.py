@@ -24,7 +24,7 @@ from .generation import ModelOutputTruncated, GROUNDING_INSTRUCTIONS, SOURCE_CON
 from .synthesis_trace import source_snapshot, source_ids, text_digest
 from .evidence_fetch import EvidenceFetcher, register_source, resolve_versions, resolve_source_identities
 from .structured_output import object_reply
-from .writer_revision import revise_finding, review_batch
+from .writer_revision import revise_finding, review_batch, split_inline_label
 
 
 EVIDENCE_ROLES = frozenset({
@@ -912,6 +912,11 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
             'section_context':headings,'destination_heading':issue.get('destination_heading'),
             'table_context':issue.get('table_context',''),
             'publication_relationships':publication_relationships}
+        if issue.get('inline_label_revision'):
+            for field in ('original', 'replacement'):
+                label = split_inline_label(candidate[field])
+                if label:
+                    candidate[field + '_inline_label'], candidate[field] = label[2], label[5]
         if clauses:
             candidate = {'original_clause_to_check': clauses, **candidate}
         if issue.get('status') == 'coverage_completion':
@@ -931,6 +936,20 @@ def confirm_repairs(handler, answer, issues, material, question, trace, invoke=N
             'assertion to check in the original. It is report text and supplies no verdict. '
             'Compare the relationship and its qualifiers with the cited work before judging '
             'whether the whole original is supported.\n'
+        )
+    inline_label_guidance = ''
+    inline_label_fields = ''
+    if any('replacement_inline_label' in candidate for candidate in candidates):
+        inline_label_fields = (', "replacement_inline_label_assertion": "...", '
+                               '"replacement_inline_label_quote": null, "replacement_inline_label_supported": null')
+        inline_label_guidance = (
+            "Distinguish analysis identity from a disputed attribute. Correcting a factual inline label or "
+            "the same attribute in the body does not by itself change which analysis is described. Use unaffected "
+            "identifiers, data, methods and the source to assess identity. For a candidate with a replacement inline "
+            "label, assess it independently of the body. Paraphrase the label alone, then give an exact source quote "
+            "that supports it or null. Set replacement_inline_label_supported to true for a topic label or a "
+            "source-supported assertion, false for a contradicted label, or null if it cannot be verified. "
+            "An accurate body cannot excuse a conflicting label."
         )
     prompt = f"""Independently validate proposed local report changes using ONLY the evidence below.
 Question: {question}
@@ -961,7 +980,7 @@ within the specific scope supported by the new evidence.
 {replacement_check}
 Return only JSON {{"decisions": [{{"candidate_index": 0,
 "original_supported": true, "replacement_supported": false,
-"same_analysis": false, "placement_supported": true, "completes_requested_scope": false}}],
+"same_analysis": false, "placement_supported": true, "completes_requested_scope": false{inline_label_fields}}}],
 "needs_evidence": [indices requiring more source context]}}.
 Reject replacements that drop supported observations or qualifiers even when the remaining text is accurate.
 Use null for original_supported when the source cannot resolve it. Set
@@ -977,6 +996,7 @@ the original placement for this field and the replacement in its destination for
 replacement_supported. A stated mismatch must be established by the evidence.
 Empty lists are valid.
 {clause_guidance}
+{inline_label_guidance}
 Candidates:
 {json.dumps(candidates,ensure_ascii=False)}"""
     get_setting = getattr(handler, 'get_setting', lambda key, default=None: default)
@@ -1024,6 +1044,9 @@ Candidates:
             i=decision.get('candidate_index')
             if type(i) is not int or not 0<=i<len(eligible):continue
             if i in conflicted_indices:continue
+            if ('replacement_inline_label' in candidates[i]
+                    and decision.get('replacement_inline_label_supported') is not True):
+                continue
             if decision.get('replacement_supported') is not True or decision.get('same_analysis') is not True:continue
             destination = eligible[i].get('destination_heading')
             placement = decision.get('placement_supported')

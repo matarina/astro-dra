@@ -7,6 +7,21 @@ from .evidence import Artifact, Chunk, locate_quote
 from .structured_output import object_reply
 
 
+# Bold Markdown labels and plain fullwidth-colon labels have explicit
+# formatting. Leave ordinary prose with an ASCII colon on the usual path.
+_INLINE_LABEL = re.compile(
+    r"(\*\*)?([^\n:：*\[\]|`<>。！？.!?]{2,52})([:：])(?(1)\*\*)([ \t]*)(\S[^\n]*)"
+)
+
+
+def split_inline_label(text):
+    match = _INLINE_LABEL.fullmatch(text)
+    if match and match[2] == match[2].strip() and any(char.isalpha() for char in match[2]):
+        if match[1] or match[3] == "：":
+            return match
+    return None
+
+
 def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *, headers=None, pdf_texts=None):
     # Clearing the first reader's wording ensures a failed writer call cannot
     # accidentally publish the first reader's suggestion.
@@ -142,6 +157,12 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
                'section': claim.get('section_context'), 'table': claim.get('table_context'),
                'finding': issue['status'], 'checks': issue.get('atom_checks'),
                'reader_suggestion': suggestion, 'evidence': catalog}
+    label = split_inline_label(payload['original'])
+    if label:
+        payload['inline_label'], payload['original'] = label[2], label[5]
+        suggested_label = split_inline_label(suggestion or '')
+        if suggested_label:
+            payload['reader_suggestion'] = suggested_label[5]
     if retrieved_fields:
         payload['retrieved_original_fields'] = retrieved_fields
     if restored_quotes:
@@ -163,6 +184,11 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
     if independent:
         prompt += (' Independently located additional passages come from distinct source locations. Read each on its own '
                    'and do not infer continuity between them. Preserve what the sources actually establish about each analysis.')
+    if label:
+        prompt = prompt.replace('"replacement":"... {E1}."', '"inline_label":"...", "replacement":"... {E1}."')
+        prompt += (" The separate inline_label is part of the claim. Return its corrected label without "
+                   "punctuation or Markdown, and the corrected body as replacement. Keep a neutral and "
+                   "accurate label. When the label asserts a contradicted fact, update it too.")
     prompt += '\n' + json.dumps(payload, ensure_ascii=False)
     trace.record('writer_revision_request', payload)
     try:
@@ -172,6 +198,15 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
         text = reply.get('replacement')
         if reply.get('action') != 'rewrite' or not isinstance(text, str):
             raise ValueError('invalid replacement')
+        if label:
+            revised_label = reply.get('inline_label')
+            if not isinstance(revised_label, str):
+                raise ValueError('missing revised inline label')
+            revised_label = revised_label.strip().rstrip(':：')
+            decoration = label[1] or ''
+            text = f"{decoration}{revised_label}{label[3]}{decoration}{label[4]}{text}"
+            if not split_inline_label(text) or '{' in revised_label or '}' in revised_label:
+                raise ValueError('invalid revised inline label')
         wording = re.sub(r'\{E[0-9]+\}', '', text)
         if not any(ch.isalnum() for ch in wording) or re.search(r'\n[ \t]*\n', text):
             raise ValueError('expected one substantive fragment')
@@ -192,7 +227,7 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
     used = [catalog[key] for key in dict.fromkeys(ids)]
     return {**issue, 'replacement': resolved, 'source_id': used[0]['source_id'],
             'evidence_sources': used, 'evidence_quote': [entry['quote'] for entry in used],
-            'writer_revision': 'proposed'}
+            'writer_revision': 'proposed', **({'inline_label_revision': True} if label else {})}
 
 
 def review_batch(question, answer, claims, texts, headers, invoke, trace, batch):
