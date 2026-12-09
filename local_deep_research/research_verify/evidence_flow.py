@@ -2231,6 +2231,22 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
                     note = f"\n\nSource [{index}] original passage:\n{quote}"
                     if len(material) + len(reading_notes) + len(note) <= budget + NOTE_BUDGET:
                         reading_notes += note
+        trial_links = [
+            {"recovered_source_id": int(source["index"]), "citing_source_id": link["source_id"],
+             "registration": link["trial_id"]}
+            for source in sources if (link := source.get("_trial_reference"))
+            and int(source["index"]) in visible_ids
+        ]
+        if trial_links:
+            eligibility_instruction += (
+                "\nThe following papers were recovered through the citing paper's references and "
+                "the matching trial registration. Each link is between publications, not an additional trial. "
+                "For each requested result, cite the publication that actually reports it. Count a "
+                "trial once when the request asks for trials, and include studies with null results "
+                "when the request asks what was tested. Keep any later analyses identified separately. "
+                "Continue to cover other eligible studies in the supplied sources. "
+                + json.dumps(trial_links, ensure_ascii=False) + "\n"
+            )
         from .pmc_identity import reference_locators
         from .source_identity import identity_fields
 

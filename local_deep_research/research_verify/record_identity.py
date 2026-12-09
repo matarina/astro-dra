@@ -195,6 +195,12 @@ def pubmed_xml_records(root, pmids, *, doi=None, pii=None):
                   "language": languages[0] if len(languages) == 1 else languages or None,
                   "publication_types": [node.text for node in article.findall(
                       "MedlineCitation/Article/PublicationTypeList/PublicationType") if node.text]}
+        trials = article.findall(
+            "MedlineCitation/Article/DataBankList/DataBank[DataBankName='ClinicalTrials.gov']"
+            "/AccessionNumberList/AccessionNumber"
+        )
+        if trial_ids := sorted({item.text for item in trials if item.text and re.fullmatch(r"NCT[0-9]{8}", item.text)}):
+            record["_pubmed_trial_ids"] = trial_ids
         authors = [node.findtext("CollectiveName") or " ".join(filter(None, (
             node.findtext("LastName"), node.findtext("Initials") or node.findtext("ForeName")
         ))) for node in article.findall("MedlineCitation/Article/AuthorList/Author")]

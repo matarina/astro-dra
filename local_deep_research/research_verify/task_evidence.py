@@ -376,6 +376,10 @@ def recover_draft_references(handler, sources, draft, trace, register):
 
 
 def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, user_request="", register=None):
+    import re
+    from xml.etree.ElementTree import ParseError
+    from .evidence_fetch import EvidenceFetcher, register_source
+
     recovered = recover_draft_references(handler, sources, draft, trace, register) if draft else False
     questions = [item.get("question") for item in plan.get("questions", []) if item.get("question")]
     if not questions:
@@ -391,7 +395,7 @@ def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, us
     if not candidates:
         return recovered
     per_source = 42_000 // len(candidates)
-    previews = []
+    previews, trial_leads = [], {}
     for index, source in candidates.items():
         title = (source.get("title") or "")[:min(240, per_source // 3)]
         scope = "original text available" if source.get("fetched_content") or source.get("body") else "abstract only"
@@ -400,6 +404,23 @@ def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, us
         limit = max(0, (per_source - len(header) - 10) // 2)
         if len(preview) > 2 * limit:
             preview = preview[:limit] + " … " + (preview[-limit:] if limit else "")
+        references = source.get("_body_references") or {}
+        if references:
+            pmids = {pmid for value in references.values()
+                     for pmid in re.findall(r"(?:^|, )PMID ([1-9][0-9]{0,9})(?:$|, )", value)}
+            body = source.get("fetched_content") or ""
+            registrations = {}
+            for match in re.finditer(r"\bNCT[0-9]{8}\b", body):
+                context = " ".join(body[max(0, match.start() - 160):match.end() + 80].split())
+                prior = registrations.get(match[0])
+                if prior is None or "registr" in context.lower():
+                    registrations[match[0]] = context
+            if 0 < len(pmids) <= 60 and 0 < len(registrations) <= 3:
+                for trial_id, context in registrations.items():
+                    registration = f"\nTrial registration mentioned in article: {context}"
+                    if len(header) + len(preview) + len(registration) + 2 <= per_source:
+                        trial_leads[index, trial_id] = pmids
+                        preview += registration
         previews.append(f"{header}\n{preview}")
     prompt = f"""Identify gaps in evidence for the requested fields/questions.
 Pick up to 8 promising papers that need focused rereading of the original study,
@@ -418,11 +439,66 @@ Prior draft:
 
 Sources:
 """ + "\n\n".join(previews)
+    if trial_leads:
+        trace.record("task_trial_reference_leads", {"sources": [
+            {"source_id": index, "trial_id": trial_id, "cited_record_count": len(pmids)}
+            for (index, trial_id), pmids in trial_leads.items()
+        ]})
+        prompt += (
+            "\nFor each gap, add a trial_id field. Give the exact registration shown for that source "
+            "when the gap asks for missing results of the registered trial itself and the supplied "
+            "paper refers to that trial. Otherwise give trial_id: null, including when the gap concerns "
+            "the cited paper's own secondary analysis or a planned protocol."
+            ' Response format: {"gaps":[{"source_id":1,"question":"missing result","trial_id":null}]}.'
+        )
     try:
-        gaps = object_reply(handler._invoke_text(prompt, trace=trace, stage="task_evidence_gaps")).get("gaps")
+        response = object_reply(handler._invoke_text(prompt, trace=trace, stage="task_evidence_gaps"))
+        gaps = response.get("gaps")
     except Exception as error:
         trace.record("task_evidence_gaps_unavailable", {"error_type": type(error).__name__})
         return recovered
+    if trial_leads and isinstance(gaps, list):
+        known = {identity_fields(source).get("pmid") for source in sources}
+        lookup = fetcher or EvidenceFetcher(handler.settings_snapshot, seconds=12, requests=4, allow_browser=False)
+        attempted = set()
+        for lead in [item for item in gaps[:8] if isinstance(item, dict) and item.get("trial_id")][:2]:
+            index, trial_id = lead.get("source_id"), lead.get("trial_id")
+            if type(index) is not int or not isinstance(trial_id, str) or (index, trial_id) in attempted:
+                continue
+            cited_pmids = trial_leads.get((index, trial_id), set()) - known
+            if not 0 < len(cited_pmids) <= 60:
+                continue
+            attempted.add((index, trial_id))
+            citations = " OR ".join(f"{pmid}[uid]" for pmid in sorted(cited_pmids))
+            try:
+                lookup.permit(engine="pubmed")
+                result = json.loads(lookup.read(
+                    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", service="pubmed",
+                    params={"db": "pubmed", "retmode": "json", "retmax": 4,
+                            "term": f"clinicaltrials.gov/{trial_id}[si] AND ({citations})"},
+                )).get("esearchresult", {})
+                pmids = result.get("idlist") or []
+                if (not isinstance(pmids, list) or not 0 < len(pmids) <= 4
+                        or any(not isinstance(pmid, str) or pmid not in cited_pmids for pmid in pmids)
+                        or str(result.get("count")) != str(len(pmids))):
+                    continue
+                records = lookup._pubmed_records(pmids)
+            except (OSError, ValueError, ParseError) as exc:
+                trace.record("task_trial_references_unavailable", {"trial_id": trial_id, "error_type": type(exc).__name__})
+                continue
+            for pmid, paper in records.items():
+                if (pmid not in pmids or identity_fields(paper).get("pmid") != pmid
+                        or trial_id not in paper.get("_pubmed_trial_ids", ()) or not paper.get("abstract")):
+                    continue
+                record = register_source(sources, {**paper, "link": paper["abstract_url"],
+                                                   "content_type": "abstract"}, register=register)
+                if identity_fields(record).get("pmid") != pmid:
+                    continue
+                record["_trial_reference"] = {"source_id": index, "trial_id": trial_id}
+                known.add(pmid)
+                recovered = True
+                trace.record("task_trial_reference_registered", {"referring_source_id": index,
+                             "source_id": int(record["index"]), "trial_id": trial_id, "pmid": pmid})
     if not isinstance(gaps, list):
         return recovered
     targets = [(item["source_id"], item["question"][:900]) for item in gaps[:8]

@@ -273,6 +273,45 @@ def test_gap_planner_can_read_an_attachment_for_one_direct_database_hit(monkeypa
     assert not plan_evidence_gaps(handler, plan, [{**source, "_archive_supplements": {}}], "", trace)
 
 
+@pytest.mark.parametrize(("source_index", "record_trial", "expected"), [
+    (1, "NCT00000001", True),
+    (1, "NCT00000002", False),
+    (2, "NCT00000001", False),
+])
+def test_follow_trial_uses_author_reference_and_verified_registration(
+        monkeypatch, source_index, record_trial, expected):
+    question = "What were the results of the original trial?"
+    sources = [{"index": "1", "title": "Secondary analysis", "pmid": "111",
+                "fetched_content": "The parent trial was registered as NCT00000001. [article-ref:3]",
+                "_body_references": {"3": "PMID 222"}, "_screened_task": True}]
+    response = {"gaps": [{"source_id": source_index, "question": question, "trial_id": "NCT00000001"}]}
+    handler = SimpleNamespace(_invoke_text=lambda *args, **kwargs: json.dumps(response))
+
+    def search(url, *, params, service):
+        assert service == "pubmed"
+        assert params["term"] == "clinicaltrials.gov/NCT00000001[si] AND (222[uid])"
+        return '{"esearchresult":{"count":"1","idlist":["222"]}}'
+
+    def records(pmids):
+        assert pmids == ["222"]
+        return {"222": {"pmid": "222", "title": "Original trial",
+                        "abstract": "The original randomized comparison reported outcomes.",
+                        "abstract_url": "https://pubmed.ncbi.nlm.nih.gov/222/",
+                        "_pubmed_trial_ids": [record_trial]}}
+
+    client = SimpleNamespace(permit=lambda **kwargs: None, read=search, _pubmed_records=records)
+    trace = SimpleNamespace(record=lambda *args: None)
+    monkeypatch.setattr("research_verify.task_evidence.gather_evidence", lambda *args, **kwargs: False)
+
+    assert plan_evidence_gaps(handler, {"questions": [{"question": question}]},
+                              sources, "", trace, client) is expected
+    if expected:
+        assert sources[-1]["pmid"] == "222"
+        assert sources[-1]["_trial_reference"] == {"source_id": 1, "trial_id": "NCT00000001"}
+    else:
+        assert len(sources) == 1
+
+
 def test_large_prechecked_papers_leave_room_for_new_and_later_sources():
     from research_verify.jcr_adapter import sources_with_journal_receipts
 
