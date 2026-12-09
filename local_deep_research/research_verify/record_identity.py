@@ -235,13 +235,15 @@ def pubmed_xml_records(root, pmids, *, doi=None, pii=None):
         })
         if not record.get("pubdate") and len(record["publication_years"]) == 1:
             record["pubdate"] = record["publication_years"][0]
+        article_ids = [{"idtype": "pmc", "value": record["pmcid"]}] if record.get("pmcid") else []
+        if article_pii := next(iter(values.get("pii", ())), None):
+            article_ids.append({"idtype": "pii", "value": article_pii})
         record["record_provenance"] = make_record_provenance("pubmed_efetch", {
             "uid": pmid, "title": record["title"], "doi": record.get("doi"),
             "fulljournalname": record.get("journal"),
             "source": article.findtext("MedlineCitation/Article/Journal/ISOAbbreviation"),
             "lang": record["language"], "pubtype": record["publication_types"],
-            "articleids": ([{"idtype": "pmc", "value": record["pmcid"]}]
-                           if record.get("pmcid") else []),
+            "articleids": article_ids,
         })
         records[pmid] = record
     return records

@@ -55,8 +55,12 @@ def test_exact_pubmed_record_retains_only_the_supplied_citation_locator(paginati
     fetcher.read = lambda *args, **kwargs: f'''<PubmedArticleSet>
         <PubmedArticle><MedlineCitation><PMID>12</PMID><Article>
         <ArticleTitle>A measurement paper</ArticleTitle>{pagination}
-        </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>'''
-    assert fetcher._pubmed_records(['12'])['12'].get('journal_locator') == expected
+        </Article></MedlineCitation><PubmedData><ArticleIdList>
+        <ArticleId IdType="pii">S1234-5678(26)00001-0</ArticleId>
+        </ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'''
+    record = fetcher._pubmed_records(['12'])['12']
+    assert record.get('journal_locator') == expected
+    assert record['record_provenance']['identifiers']['serial_pii'] == 'S1234567826000010'
 
 
 def test_conflicting_or_failed_bridge_leaves_original_identity_intact():
