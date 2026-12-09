@@ -222,3 +222,28 @@ def test_matched_archive_returns_only_the_articles_own_identifiers():
     assert article_text(xml, {"pmcid": "PMC42"}, require_body=True, metadata=metadata)
     assert metadata["identifiers"] == {"pmcid": "PMC42", "pmid": "71", "doi": "10.1020/trial"}
     assert article_text(xml, {"pmcid": "PMC42", "doi": "10.1020/other"}, require_body=True) is None
+
+
+def test_verified_pubmed_summary_carries_missing_bibliography_to_the_writer():
+    from research_verify.evidence_fetch import resolve_source_identities
+    from research_verify.record_identity import make_record_provenance
+
+    receipt = make_record_provenance("pubmed", {
+        "uid": "12", "doi": "10.1234/field", "title": "Published field study",
+        "fulljournalname": "Journal of Measurements", "pubdate": "2024 Jan 05",
+        "epubdate": "2023 Dec 18",
+    })
+    sources = [
+        {"index": 1, "link": "https://pubmed.ncbi.nlm.nih.gov/12/",
+         "content": "Supplied text.", "_verify": {"verified": True, "record_provenance": receipt}},
+        {"index": 2, "link": "https://doi.org/10.1234/another",
+         "title": "Another study", "_verify": {"verified": True, "record_provenance": receipt}},
+    ]
+
+    resolve_source_identities(sources, SimpleNamespace(), required_ids=set())
+
+    assert {key: sources[0][key] for key in ("title", "journal", "pubdate", "epubdate", "content")} == {
+        "title": "Published field study", "journal": "Journal of Measurements",
+        "pubdate": "2024 Jan 05", "epubdate": "2023 Dec 18", "content": "Supplied text.",
+    }
+    assert "pubdate" not in sources[1] and "journal" not in sources[1]

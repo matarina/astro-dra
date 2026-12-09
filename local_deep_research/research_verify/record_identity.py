@@ -10,7 +10,7 @@ import re
 from urllib.parse import urlsplit
 
 from .publisher_identity import normalized_pii
-from .textutil import extract_doi, normalize_title
+from .textutil import extract_doi, normalize_title, publication_date_bounds
 
 
 ENDPOINTS = {
@@ -42,7 +42,7 @@ def make_record_provenance(provider, record):
     ids, record_source, record_type = {}, "", []
     event_name, primary_url = "", ""
     journal, journal_abbreviation = "", ""
-    related_articles = []
+    related_articles, dates = [], {}
     if provider == "europepmc":
         record_id, record_source = str(record.get("id") or ""), str(record.get("source") or "")
         if not record_id or not record_source:
@@ -82,6 +82,10 @@ def make_record_provenance(provider, record):
             ids["serial_pii"] = serial_piis.pop()
         title, record_type, state = _title(record.get("title")), record.get("pubtype") or [], "indexed_record"
         journal, journal_abbreviation = _title(record.get("fulljournalname")), _title(record.get("source"))
+        for key in ("pubdate", "epubdate"):
+            value = record.get(key)
+            if isinstance(value, str) and publication_date_bounds({"pubdate": value}):
+                dates[key] = value.strip()
     elif provider in {"pmc_efetch", "pmc_fulltext"}:
         pmcid = str(record.get("pmcid") or "").upper()
         if not re.fullmatch(r"PMC[1-9][0-9]*", pmcid):
@@ -140,7 +144,7 @@ def make_record_provenance(provider, record):
             "endpoint": ENDPOINTS[provider], "record_id": record_id,
             "record_source": record_source, "identifiers": ids, "title": title,
             "record_types": record_type, "record_state": state,
-            **venue,
+            **venue, **dates,
             **({"event_name": event_name} if event_name else {}),
             **({"primary_url": primary_url} if primary_url else {}),
             **({"related_articles": related_articles} if related_articles else {}),
@@ -305,9 +309,10 @@ def bind_record_provenance(source, source_ids, receipt):
     related_articles = receipt.get("related_articles") if provider == "crossref" else None
     venue = {key: value for key in ("journal", "journal_abbreviation")
              if receipt.get("record_state") != "preprint" and (value := _title(receipt.get(key)))}
+    metadata = {key: receipt[key] for key in ("title", "pubdate", "epubdate") if receipt.get(key)}
     return {**evidence, "status": "confirmed", "reason": "api_record_metadata_bound",
             "record_state": receipt.get("record_state", "unknown"), "identifiers": ids,
-            **venue,
+            **venue, **metadata,
             **({"event_name": event_name} if event_name else {}),
             **({"related_articles": related_articles} if isinstance(related_articles, list) else {}),
             "record_types": receipt.get("record_types") or []}

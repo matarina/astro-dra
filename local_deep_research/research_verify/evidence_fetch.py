@@ -1389,6 +1389,11 @@ def resolve_source_identities(sources, fetcher, *, required_ids, trace=None):
         source.update({k:v for k,v in identity_fields(resolved).items() if not source.get(k)})
         if resolved.get('record_provenance'):
             source.setdefault('record_provenance', resolved['record_provenance'])
+        proof = resolved['identity_provenance']
+        if proof['status'] == 'confirmed':
+            for key in ('title', 'journal', 'pubdate', 'epubdate'):
+                if not source.get(key) and (value := proof.get(key)):
+                    source[key] = value
         # Generic archive metadata can lack the version-specific IDs that the
         # reconciled source now carries. Reuse a preprint receipt only if all
         # of this locator's IDs and its supplied title bind to that receipt.
