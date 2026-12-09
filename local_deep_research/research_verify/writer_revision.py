@@ -42,7 +42,15 @@ def revise_finding(issue, claim, evidence, question, invoke, trace, remaining, *
             continue
         source_text = evidence.get(sid, '')
         abbreviated = quote not in source_text
-        if abbreviated:
+        if abbreviated and re.search(r"(?<=\d)[-–](?=\d)", quote):
+            # Restore the original glyph in compact numeric ranges. Limit
+            # matching to this source and keep ambiguous spans unresolved.
+            range_parts = re.split(r"(?<=\d)[-–](?=\d)", quote)
+            pattern = r"[-–]".join(re.escape(part) for part in range_parts)
+            matches = list(re.finditer(r"(?=(?<!\w)(" + pattern + r")(?!\w))", source_text))
+            if len(matches) == 1:
+                quote = matches[0][1]
+        if quote not in source_text:
             # Use only the complete original span between two unique, visible
             # anchors. A model's ellipsis cannot join different passages.
             anchors = re.split(r'\s*(?:\.{3}|…)\s*', quote, maxsplit=2)

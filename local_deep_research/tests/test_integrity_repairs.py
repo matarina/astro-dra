@@ -464,6 +464,31 @@ def test_revision_restores_a_unique_contiguous_quotation_in_its_own_source(forma
         assert result["evidence_sources"] == [{"source_id": 1, "quote": complete}]
 
 
+@pytest.mark.parametrize(("visible", "expected"), [
+    ("One station recorded 4.2-5.1 degrees.", "proposed"),
+    ("One station recorded 4.2-6.1 degrees.", "no_located_excerpt"),
+    ("One station recorded 4.2-5.1 degrees.\nOne station recorded 4.2-5.1 degrees.", "no_located_excerpt"),
+    ("One station recorded 4.2−5.1 degrees.", "no_located_excerpt"),
+])
+def test_revision_restores_numeric_range_typography_from_a_unique_excerpt(visible, expected):
+    from research_verify.writer_revision import revise_finding
+
+    quote = "One station recorded 4.2–5.1 degrees."
+    issue = {"status": "contradiction", "statement": "The station recorded 8 degrees [1].",
+             "source_id": 1, "evidence_quote": [quote]}
+
+    def invoke(prompt, **options):
+        payload = json.loads(prompt.rsplit("\n", 1)[1])
+        assert payload["evidence"]["E1"]["quote"] == visible
+        return json.dumps({"action": "rewrite", "replacement": "The station recorded 4.2–5.1 degrees {E1}."})
+
+    result = revise_finding(issue, {"source_ids": [1]}, {1: visible}, "What was recorded?",
+                            invoke, DISABLED, 2)
+    assert result["writer_revision"] == expected
+    if expected == "proposed":
+        assert result["evidence_sources"] == [{"source_id": 1, "quote": visible}]
+
+
 def test_revision_keeps_separate_passages_overlapping_a_bound_excerpt():
     from research_verify.writer_revision import revise_finding
 
