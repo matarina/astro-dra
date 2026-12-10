@@ -1973,7 +1973,13 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     resolve_versions(sources,custom_fetcher or EvidenceFetcher(handler.settings_snapshot,seconds=20,requests=4),
                      register=register,trace=trace,reviewed_source_ids=cited_indices(draft) or registered_ids)
     from .generation import prepare_draft_for_writing
+    from .task_evidence import recover_draft_references
 
+    plan = getattr(handler, "task_plan", {}) or {}
+    # The original citation labels carry the evidence of an identity conflict.
+    # Find named works before explicit identifier recovery rebinds their neighbors.
+    if plan and draft:
+        recover_draft_references(handler, sources, draft, trace, register)
     prepared_draft, draft_notes = prepare_draft_for_writing(draft, sources)
     registered_pmids = {str(source.get("pmid")) for source in sources}
     unmatched_pmids = list(dict.fromkeys(
@@ -2026,7 +2032,6 @@ def synthesize(handler, question, sources, draft, trace, nr_of_links=0):
     )
     from .task_evidence import OPEN_COVERAGE_STATES, plan_evidence_gaps, task_coverage
 
-    plan = getattr(handler, "task_plan", {}) or {}
     search_records = getattr(handler, "search_records", None)
     if search_records:
         trace.record("search_execution", {"calls": search_records})

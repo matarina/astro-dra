@@ -285,9 +285,11 @@ def recover_draft_references(handler, sources, draft, trace, register):
     try:
         lookup.permit(engine="pubmed")
         reply = object_reply(handler._invoke_text(
-            "Check bibliography only in this unverified research draft. Locate named papers that "
-            "are attributed to a different paper, or clearly identified papers missing from the available records. "
-            "An earlier study cited for comparison need not be the paper being discussed. "
+            "Check bibliography only in this unverified research draft. Compare the identity of each named "
+            "work with the source number attached to it. A short name with its journal and year can identify a "
+            "lookup lead even when the draft has no full title or PMID. List leads with conflicting attached "
+            "citations before clearly identified works missing from the available records. An earlier study cited "
+            "for comparison need not be the paper being discussed. "
             "Copy the shortest continuous draft passage containing the study name, journal, year, and a citation "
             "number when present. Copy these fields as written. Include the PMID only if the same passage "
             "states it as a bibliographic identifier, including in a table. Never infer a title, journal, year, or PMID. "
@@ -303,7 +305,7 @@ def recover_draft_references(handler, sources, draft, trace, register):
         return False
 
     leads = {}
-    for item in reply[:12]:
+    for item in reply:
         if not isinstance(item, dict):
             continue
         quote, title, journal = (item.get(key) for key in ("draft_quote", "title", "journal"))
@@ -322,44 +324,60 @@ def recover_draft_references(handler, sources, draft, trace, register):
             leads.setdefault((title, journal, year, pmid), set()).add(quote)
 
     indexed = {identity_fields(source).get("pmid"): source for source in confirmed}
-    missing = list(dict.fromkeys(pmid for _, _, _, pmid in leads if pmid and pmid not in indexed))
+    missing = list(dict.fromkeys(pmid for _, _, _, pmid in leads if pmid and pmid not in indexed))[:12]
     if missing:
         try:
             indexed.update(lookup._pubmed_records(missing))
         except (OSError, ValueError, ParseError) as exc:
             trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__, "requested_pmids": missing})
 
+    def matches(source, key):
+        title, journal, year, pmid = key
+        label = normalize_title(source.get("title"))
+        short_title = normalize_title((source.get("title") or "").partition(":")[0])
+        years = source.get("publication_years") or [str(source.get("pubdate") or "")[:4]]
+        return (year in years and journal == normalize_title(source.get("journal") or source.get("journal_ref"))
+                and (title in {label, short_title} or (pmid and label.startswith(title + " "))))
+
+    matched = {}
+    unresolved_titles = []
+    for key in leads:
+        pmid = key[-1]
+        options = ([indexed[pmid]] if pmid in indexed else []) if pmid else confirmed
+        found = [source for source in options if matches(source, key)]
+        matched[key] = found
+        if not found and not pmid:
+            unresolved_titles.append(key)
+
+    # Search several validated title leads together. Explicit identifier reads
+    # stay batched separately and do not consume the title lead slots.
+    title_leads = unresolved_titles[:3]
+    if title_leads and lookup.remaining >= 2:
+        terms = [
+            " AND ".join([*(f"{word}[ti]" for word in title.split()),
+                          f'"{journal}"[ta]', f"{year}[dp]"])
+            for title, journal, year, _ in title_leads
+        ]
+        query = terms[0] if len(terms) == 1 else " OR ".join(f"({term})" for term in terms)
+        limit = 3 * len(terms)
+        try:
+            search = json.loads(lookup.read(
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", service="pubmed",
+                params={"db": "pubmed", "retmode": "json", "retmax": limit, "term": query},
+            )).get("esearchresult", {})
+            pmids = search.get("idlist") or []
+            if 0 < len(pmids) <= limit and str(search.get("count")) == str(len(pmids)) and all(
+                    isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,9}", value) for value in pmids):
+                records = lookup._pubmed_records(pmids)
+                if set(records) == set(pmids):
+                    for key in title_leads:
+                        matched[key] = [source for source in records.values() if matches(source, key)]
+        except (OSError, ValueError, ParseError) as exc:
+            trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__, "title_query": query})
+
     recovered = []
-    for (title, journal, year, pmid), quotes in leads.items():
-        if pmid:
-            options = [indexed[pmid]] if pmid in indexed else []
-        else:
-            options = confirmed
-
-        def matches(source):
-            label = normalize_title(source.get("title"))
-            short_title = normalize_title((source.get("title") or "").partition(":")[0])
-            years = source.get("publication_years") or [str(source.get("pubdate") or "")[:4]]
-            return (year in years and journal == normalize_title(source.get("journal") or source.get("journal_ref"))
-                    and (title in {label, short_title} or (pmid and label.startswith(title + " "))))
-
-        found = [source for source in options if matches(source)]
-        if not found and not pmid and lookup.remaining >= 2:
-            terms = " AND ".join(f"{word}[ti]" for word in title.split())
-            try:
-                search = json.loads(lookup.read(
-                    "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", service="pubmed",
-                    params={"db": "pubmed", "retmode": "json", "retmax": 3,
-                            "term": f'{terms} AND "{journal}"[ta] AND {year}[dp]'},
-                )).get("esearchresult", {})
-                pmids = search.get("idlist") or []
-                if 0 < len(pmids) <= 3 and str(search.get("count")) == str(len(pmids)) and all(
-                        isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,9}", value) for value in pmids):
-                    records = lookup._pubmed_records(pmids)
-                    if set(records) == set(pmids):
-                        found = [source for source in records.values() if matches(source)]
-            except (OSError, ValueError, ParseError) as exc:
-                trace.record("draft_bibliography_unavailable", {"error_type": type(exc).__name__, "title": title})
+    for key, quotes in leads.items():
+        found = matched[key]
         if len(found) != 1 or not found[0].get("abstract"):
             continue
         source = found[0]
@@ -380,7 +398,7 @@ def plan_evidence_gaps(handler, plan, sources, draft, trace, fetcher=None, *, us
     from xml.etree.ElementTree import ParseError
     from .evidence_fetch import EvidenceFetcher, register_source
 
-    recovered = recover_draft_references(handler, sources, draft, trace, register) if draft else False
+    recovered = False
     questions = [item.get("question") for item in plan.get("questions", []) if item.get("question")]
     if not questions:
         return recovered

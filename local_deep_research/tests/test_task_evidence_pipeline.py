@@ -437,6 +437,7 @@ def test_reread_planner_sees_later_candidates_within_its_budget(monkeypatch):
 def test_draft_bibliography_verifies_leads_before_handing_their_evidence_to_the_writer(monkeypatch):
     from research_verify.evidence_fetch import from_epmc
     from research_verify.evidence_flow import required_sources
+    from research_verify.task_evidence import recover_draft_references
 
     named = "River Temperatures (Water Studies, 2024) reports measurements [1]."
     exact = "Lake turbidity (Water Studies, 2024, PMID 101) examined seasonal variation."
@@ -471,7 +472,7 @@ def test_draft_bibliography_verifies_leads_before_handing_their_evidence_to_the_
     monkeypatch.setattr(EvidenceFetcher, "read", read)
     handler = SimpleNamespace(settings_snapshot={}, _invoke_text=invoke)
     trace = SimpleNamespace(record=lambda *args: None)
-    assert plan_evidence_gaps(handler, {}, sources, named + "\n\n" + exact, trace)
+    assert recover_draft_references(handler, sources, named + "\n\n" + exact, trace, None)
     assert [request.get("id") for request in requests] == ["101", None, "102,103"]
     assert [source["pmid"] for source in sources] == ["900", "102", "101"]
     assert required_sources(named, sources) == {1, 2}
@@ -977,3 +978,55 @@ def test_targeted_reread_can_use_bound_word_supplement_without_body(monkeypatch,
         assert "| Follow-up | 12 |" in passage["text"]
         assert passage["sha256"] == hashlib.sha256(passage["text"].encode()).hexdigest()
         assert records[-1][1]["status"] == "supplement_acquired"
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_named_draft_references_share_one_title_query_after_quote_validation(monkeypatch, ambiguous):
+    from research_verify.evidence_fetch import from_epmc
+    from research_verify.evidence_flow import required_sources
+    from research_verify.task_evidence import recover_draft_references
+
+    river = "River temperatures (Water Studies, 2024) examines seasonal patterns [1]."
+    forest = "Forest canopy (Field Ecology, 2025) examines root temperature [1]."
+    draft = f"{river}\n\n{forest}"
+    sources = [dict(from_epmc({"source": "MED", "id": "900", "title": "Soil survey"}), index=1)]
+    calls = []
+
+    def read(self, url, *, params, service):
+        calls.append(params)
+        if url.endswith("esearch.fcgi"):
+            assert params["term"] == (
+                '(river[ti] AND temperatures[ti] AND "water studies"[ta] AND 2024[dp]) OR '
+                '(forest[ti] AND canopy[ti] AND "field ecology"[ta] AND 2025[dp])'
+            )
+            return '{"esearchresult":{"count":"3","idlist":["101","102","103"]}}'
+        rows = [
+            ("101", "River temperatures: a commentary" if ambiguous else "River temperatures are important",
+             "Water Studies", 2024),
+            ("102", "River temperatures: a study", "Water Studies", 2024),
+            ("103", "Forest canopy: a study", "Field Ecology", 2025),
+        ]
+        return "<PubmedArticleSet>" + "".join(
+            f"<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article>"
+            f"<ArticleTitle>{title}</ArticleTitle><Abstract><AbstractText>Original observations.</AbstractText></Abstract>"
+            f"<Journal><Title>{journal}</Title><JournalIssue><PubDate><Year>{year}</Year></PubDate></JournalIssue>"
+            "</Journal></Article></MedlineCitation></PubmedArticle>"
+            for pmid, title, journal, year in rows
+        ) + "</PubmedArticleSet>"
+
+    def invoke(prompt, *, trace, stage):
+        return json.dumps({"reference_lookups": [
+            *([{"title": "Unknown", "journal": "Unknown", "year": 2024, "draft_quote": "fabricated"}] * 12),
+            {"title": "River temperatures", "journal": "Water Studies", "year": 2024, "draft_quote": river},
+            {"title": "Forest canopy", "journal": "Field Ecology", "year": 2025, "draft_quote": forest},
+        ]})
+
+    monkeypatch.setattr(EvidenceFetcher, "permit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(EvidenceFetcher, "read", read)
+    handler = SimpleNamespace(settings_snapshot={}, _invoke_text=invoke)
+    trace = SimpleNamespace(record=lambda *args: None)
+    assert recover_draft_references(handler, sources, draft, trace, None)
+    assert len(calls) == 2
+    assert [source["pmid"] for source in sources] == (["900", "103"] if ambiguous else ["900", "102", "103"])
+    assert required_sources(river, sources) == ({1} if ambiguous else {1, 2})
+    assert required_sources(forest, sources) == ({1, 2} if ambiguous else {1, 3})
